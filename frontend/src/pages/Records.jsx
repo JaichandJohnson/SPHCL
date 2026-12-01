@@ -112,6 +112,16 @@ const hasCompletedTests = (record) =>
     )
   );
 
+const hasPositiveDiphtheriaCulture = (record) =>
+  normalizeSamples(record).some((sample) =>
+    String(sample.dataset || record.dataset || "").toLowerCase() === "diphtheria" &&
+    (sample.tests || []).some((test) =>
+      /culture/i.test(String(test.test || "")) &&
+      String(test.result1 || "").trim().toLowerCase() === "positive" &&
+      String(test.result2 || "").trim()
+    )
+  );
+
 const openPrintReport = (recordId) => {
   window.open(
     `/reports/print?type=individual&id=${recordId}`,
@@ -575,6 +585,13 @@ export default function Records() {
                               >
                                 <Printer size={16} />
                               </Button>
+
+                              {hasPositiveDiphtheriaCulture(record) && (
+                                <Button variant="outline" size="sm" title="Enter / edit Diphtheria AST"
+                                  onClick={() => nav(`/diphtheria-ast/${record.id}`)}>
+                                  AST
+                                </Button>
+                              )}
 
                               <Button
                                 variant="ghost"

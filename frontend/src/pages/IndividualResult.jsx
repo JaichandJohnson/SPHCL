@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import DiphtheriaASTEditor, { eligibleDiphtheriaCulture, getDiphtheriaAstRows, setDiphtheriaAstRows } from "@/components/DiphtheriaASTEditor";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
 import { scheduleDriveSync } from "@/lib/drive";
@@ -119,6 +120,7 @@ const flattenRecords = (records, pendingKeys) => {
           sampleId: sample.id,
           sampleIndex,
           testIndex,
+          testId: test.id,
           dataset: sample.dataset || record.dataset || "routine",
           labNumber: sample.lab_number || "",
           epidNumber: sample.epid_number || record.epid_number || "",
@@ -606,6 +608,17 @@ export default function IndividualResult() {
     });
   };
 
+  const updateAST = (row, antibiotics) => {
+    setRecords((current) => current.map((record) =>
+      record.id === row.recordId
+        ? { ...record, diphtheria_ast: setDiphtheriaAstRows(
+            record.diphtheria_ast || [], row.sampleId, row.testId, antibiotics
+          ) }
+        : record
+    ));
+    setDirtyRecords((current) => new Set([...current, row.recordId]));
+  };
+
   const saveChanges = async () => {
     if (dirtyRecords.size === 0) {
       toast.info("No changes to save");
@@ -663,6 +676,12 @@ export default function IndividualResult() {
             value: test.result2 || "",
           })),
         });
+        // Culture results must be saved before linking AST to the sample/test.
+        if (record.diphtheria_ast !== undefined) {
+          await api.put(`/records/${record.id}/diphtheria-ast`, {
+            entries: record.diphtheria_ast,
+          });
+        }
       }
 
       scheduleDriveSync();
@@ -959,6 +978,7 @@ export default function IndividualResult() {
 
               {!loading &&
                 visibleRows.map((row) => (
+                  <React.Fragment key={row.key}>
                   <tr
                     key={row.key}
                     className={`border-b border-slate-100 ${
@@ -1111,6 +1131,23 @@ export default function IndividualResult() {
                       </span>
                     </td>
                   </tr>
+                  {eligibleDiphtheriaCulture(row.dataset, row) && (
+                    <tr className="bg-blue-50/50">
+                      <td colSpan={13} className="p-3">
+                        <div className="mb-2 text-sm font-medium text-slate-700">
+                          {row.labNumber} · Organism: {row.result2}
+                        </div>
+                        <DiphtheriaASTEditor
+                          value={getDiphtheriaAstRows(
+                            records.find((record) => record.id === row.recordId),
+                            row.sampleId, row.testId, row.result2
+                          )}
+                          onChange={(rows) => updateAST(row, rows)}
+                        />
+                      </td>
+                    </tr>
+                  )}
+                  </React.Fragment>
                 ))}
             </tbody>
           </table>

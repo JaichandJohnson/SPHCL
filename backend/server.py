@@ -2343,6 +2343,82 @@ async def list_records(
     return {"total": total, "page": page, "page_size": page_size, "items": items}
 
 
+# BEGIN MDS DIPHTHERIA AST 2026-12
+class DiphtheriaASTPayload(BaseModel):
+    entries: List[Dict[str, Any]] = Field(default_factory=list)
+    expected_updated_at: Optional[str] = None
+
+
+def _normalize_diphtheria_ast(record: dict, entries: List[Dict[str, Any]]) -> list:
+    """Only positive Diphtheria culture tests may have manually interpreted AST."""
+    eligible = {}
+    for sample in record.get("samples") or []:
+        if normalize_key(sample.get("dataset") or record.get("dataset")) != "diphtheria":
+            continue
+        for test in sample.get("tests") or []:
+            if ("culture" in str(test.get("test") or "").casefold()
+                and str(test.get("result1") or "").strip().casefold() == "positive"
+                and str(test.get("result2") or "").strip()):
+                eligible[(str(sample.get("id")), str(test.get("id")))] = str(test.get("result2") or "").strip()
+    if len(entries) > len(eligible):
+        raise HTTPException(status_code=400, detail="Too many AST entries for eligible Diphtheria cultures")
+    cleaned = []
+    used_keys = set()
+    allowed = {"Susceptible", "Intermediate", "Resistant", "Susceptible, increased exposure", "Not interpreted"}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise HTTPException(status_code=400, detail="Invalid AST entry")
+        sample_id = str(entry.get("sample_id") or "").strip()
+        test_id = str(entry.get("test_id") or "").strip()
+        key = (sample_id, test_id)
+        if key not in eligible or key in used_keys:
+            raise HTTPException(status_code=400, detail="AST must refer to a unique, saved positive Diphtheria culture with organism")
+        used_keys.add(key)
+        raw_rows = entry.get("antibiotics") or []
+        if not isinstance(raw_rows, list) or len(raw_rows) > 40:
+            raise HTTPException(status_code=400, detail="An AST can contain up to 40 antibiotic rows")
+        rows = []
+        antibiotic_seen = set()
+        for row in raw_rows:
+            if not isinstance(row, dict):
+                raise HTTPException(status_code=400, detail="Invalid AST antibiotic row")
+            antibiotic = str(row.get("antibiotic") or "").strip()
+            mic = str(row.get("mic") or "").strip()
+            interpretation = str(row.get("interpretation") or "").strip()
+            if not mic and not interpretation:
+                continue  # unused default row or empty added row
+            if not antibiotic or len(antibiotic) > 120 or not mic or len(mic) > 60:
+                raise HTTPException(status_code=400, detail="Complete antibiotic name and MIC for each entered AST row")
+            if interpretation not in allowed:
+                raise HTTPException(status_code=400, detail=f"Select a valid AST interpretation for {antibiotic}")
+            if antibiotic.casefold() in antibiotic_seen:
+                raise HTTPException(status_code=400, detail=f"Duplicate AST antibiotic: {antibiotic}")
+            antibiotic_seen.add(antibiotic.casefold())
+            rows.append({"antibiotic": antibiotic, "mic": mic, "interpretation": interpretation})
+        if rows:
+            cleaned.append({"sample_id": sample_id, "test_id": test_id, "organism": eligible[key], "antibiotics": rows})
+    return cleaned
+
+
+@api_router.put("/records/{rid}/diphtheria-ast")
+async def update_diphtheria_ast(rid: str, payload: DiphtheriaASTPayload, user=Depends(get_current_user)):
+    record = await db.records.find_one({"id": rid}, {"_id": 0})
+    if not record:
+        raise HTTPException(status_code=404, detail="Record not found")
+    cleaned = _normalize_diphtheria_ast(record, payload.entries)
+    if payload.expected_updated_at and str(record.get("updated_at")) != str(payload.expected_updated_at):
+        raise HTTPException(status_code=409, detail="This record has changed. Reload before saving AST.")
+    stamped = now_iso()
+    result = await db.records.update_one(
+        {"id": rid, "updated_at": record.get("updated_at")},
+        {"$set": {"diphtheria_ast": cleaned, "diphtheria_ast_updated_by": user["user_id"],
+                  "diphtheria_ast_updated_at": stamped, "updated_at": stamped}},
+    )
+    if result.matched_count != 1:
+        raise HTTPException(status_code=409, detail="Record changed during AST save. Reload before retrying.")
+    return {"ok": True, "diphtheria_ast": cleaned, "updated_at": stamped}
+# END MDS DIPHTHERIA AST 2026-12
+
 class ReportRemarksPayload(BaseModel):
     report_remarks: str = ""
 

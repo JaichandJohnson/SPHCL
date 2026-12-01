@@ -14,6 +14,7 @@ import ReportPrint from "@/pages/ReportPrint";
 import BulkImport from "@/pages/BulkImport";
 import BulkResult from "@/pages/BulkResult";
 import IndividualResult from "@/pages/IndividualResult";
+import DiphtheriaAST from "@/pages/DiphtheriaAST";
 import Settings from "@/pages/Settings";
 import BackupRestore from "@/pages/BackupRestore";
 
@@ -37,6 +38,7 @@ function AppRouter() {
         <Route path="/reports/print" element={<ReportPrint />} />
         <Route path="/import" element={<BulkImport />} />
         <Route path="/individual-result" element={<IndividualResult />} />
+        <Route path="/diphtheria-ast/:id" element={<DiphtheriaAST />} />
         <Route path="/bulk-result" element={<BulkResult />} />
         <Route path="/settings" element={<Settings />} />
         <Route path="/backup" element={<BackupRestore />} />

@@ -675,6 +675,44 @@ function IndividualDocument({ record, datasets, reportRemarks, printedTestRemark
                     </tbody>
                   </table>
 
+                  {/* AST always follows the standard culture result table. */}
+                  {block.isLastChunk && (record.diphtheria_ast || [])
+                    .filter((entry) => String(entry.sample_id) === String(sample.id))
+                    .map((entry) => {
+                      const culture = (sample.tests || []).find((test) =>
+                        String(test.id) === String(entry.test_id) &&
+                        /culture/i.test(String(test.test || "")) &&
+                        String(test.result1 || "").trim().toLowerCase() === "positive" &&
+                        String(test.result2 || "").trim()
+                      );
+                      if (String(sample.dataset || record.dataset).toLowerCase() !== "diphtheria" ||
+                          !culture || !(entry.antibiotics || []).length ||
+                          String(entry.organism || "").trim().toLowerCase() !==
+                            String(culture.result2 || "").trim().toLowerCase()) return null;
+                      return (
+                        <section key={`${sample.id}-${entry.test_id}-ast`}
+                          style={{ breakInside: "avoid", pageBreakInside: "avoid" }}
+                          className="mt-4">
+                          <h3 className="mb-2 text-[11pt] font-bold">Antibiotic Susceptibility Testing (AST)</h3>
+                          <div className="mb-2 text-[10pt]"><b>Organism:</b> {culture.result2}</div>
+                          <table className="w-full border-collapse border border-black text-[10pt]">
+                            <thead><tr>
+                              <th className="border border-black px-3 py-2 text-left">Antibiotic name</th>
+                              <th className="border border-black px-3 py-2 text-left">MIC value</th>
+                              <th className="border border-black px-3 py-2 text-left">Interpretation</th>
+                            </tr></thead>
+                            <tbody>{(entry.antibiotics || []).map((row, index) => (
+                              <tr key={`${row.antibiotic}-${index}`}>
+                                <td className="border border-black px-3 py-2">{row.antibiotic}</td>
+                                <td className="border border-black px-3 py-2">{row.mic}</td>
+                                <td className="border border-black px-3 py-2">{row.interpretation}</td>
+                              </tr>
+                            ))}</tbody>
+                          </table>
+                        </section>
+                      );
+                    })}
+
                   {block.isLastChunk && sample.remarks && (
                     <div className="mt-2">
                       <span className="font-semibold">Sample Remarks: </span>
