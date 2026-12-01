@@ -10,10 +10,9 @@ export const DIPHTHERIA_AST_DEFAULTS = [
 ];
 
 export const eligibleDiphtheriaCulture = (dataset, test) =>
-  String(dataset || "").toLowerCase() === "diphtheria" &&
+  String(dataset || "").trim().toLowerCase() === "diphtheria" &&
   /culture/i.test(String(test?.test || test?.testName || "")) &&
-  String(test?.result1 || "").trim().toLowerCase() === "positive" &&
-  Boolean(String(test?.result2 || "").trim());
+  String(test?.result1 || "").trim().toLowerCase() === "positive";
 
 export const getDiphtheriaAstRows = (record, sampleId, testId, organism = "") => {
   const entry = (record?.diphtheria_ast || []).find(
@@ -43,7 +42,7 @@ const INTERPRETATIONS = [
   ["Not interpreted", "Not interpreted"],
 ];
 
-export default function DiphtheriaASTEditor({ value = [], onChange }) {
+export default function DiphtheriaASTEditor({ value = [], onChange, disabled = false }) {
   const defaults = DIPHTHERIA_AST_DEFAULTS.map((antibiotic) =>
     value.find((row) => String(row.antibiotic || "").toLowerCase() === antibiotic.toLowerCase()) ||
     { antibiotic, mic: "", interpretation: "" }
@@ -59,8 +58,11 @@ export default function DiphtheriaASTEditor({ value = [], onChange }) {
   ));
 
   return (
-    <div className="rounded-lg border border-blue-200 bg-blue-50/40 p-3">
+    <fieldset disabled={disabled} className="rounded-lg border border-blue-200 bg-blue-50/40 p-3">
       <div className="mb-2 text-sm font-semibold text-slate-900">Antibiotic Susceptibility Testing (AST)</div>
+      {disabled && (
+        <p className="mb-2 text-sm text-amber-700">Enter the organism name under Additional Result to enable AST entry.</p>
+      )}
       <p className="mb-3 text-xs text-slate-600">
         Enter the observed MIC and laboratory-approved interpretation. No automatic breakpoint interpretation is performed.
       </p>
@@ -113,6 +115,6 @@ export default function DiphtheriaASTEditor({ value = [], onChange }) {
         className="mt-3 rounded border border-blue-300 bg-white px-3 py-1 text-sm font-medium text-blue-700 hover:bg-blue-50">
         + Add antibiotic
       </button>
-    </div>
+    </fieldset>
   );
 }

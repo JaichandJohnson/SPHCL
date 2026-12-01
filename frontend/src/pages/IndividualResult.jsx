@@ -1135,9 +1135,12 @@ export default function IndividualResult() {
                     <tr className="bg-blue-50/50">
                       <td colSpan={13} className="p-3">
                         <div className="mb-2 text-sm font-medium text-slate-700">
-                          {row.labNumber} · Organism: {row.result2}
+                          {row.labNumber} · {String(row.result2 || "").trim()
+                            ? `Organism: ${row.result2}`
+                            : "Enter the organism name under Additional Result to enable AST entry"}
                         </div>
                         <DiphtheriaASTEditor
+                          disabled={!String(row.result2 || "").trim()}
                           value={getDiphtheriaAstRows(
                             records.find((record) => record.id === row.recordId),
                             row.sampleId, row.testId, row.result2

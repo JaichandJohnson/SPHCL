@@ -117,8 +117,7 @@ const hasPositiveDiphtheriaCulture = (record) =>
     String(sample.dataset || record.dataset || "").toLowerCase() === "diphtheria" &&
     (sample.tests || []).some((test) =>
       /culture/i.test(String(test.test || "")) &&
-      String(test.result1 || "").trim().toLowerCase() === "positive" &&
-      String(test.result2 || "").trim()
+      String(test.result1 || "").trim().toLowerCase() === "positive"
     )
   );
 
