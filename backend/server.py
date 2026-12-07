@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field, ConfigDict
 from typing import List, Optional, Dict, Any
 from datetime import datetime, timezone, timedelta
 from backup_service import register_backup, perform_backup
+from sample_removal_rules import SampleRemovalError, plan_registered_sample_removal
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
@@ -2778,6 +2779,80 @@ async def update_record(rid: str, payload: LabRecordUpdate, user=Depends(get_cur
             upsert=True,
         )
     return _serialize_record(await db.records.find_one({"id": rid}, {"_id": 0}))
+
+
+class AdminSampleRemovalPayload(BaseModel):
+    reason: str = Field(min_length=1, max_length=1000)
+    confirm_lab_number: str = Field(min_length=1, max_length=100)
+    expected_updated_at: str = Field(min_length=1)
+
+
+@api_router.post('/records/{rid}/samples/{sample_id}/admin-remove')
+async def admin_remove_registered_sample(
+    rid: str,
+    sample_id: str,
+    payload: AdminSampleRemovalPayload,
+    user=Depends(require_master_access),
+):
+    # This is deliberately separate from ordinary record editing and the
+    # whole-patient deletion endpoint. It cannot run without an active
+    # administrator Master Data unlock for the authenticated session.
+    reason = str(payload.reason or '').strip()
+    if len(reason) < 10:
+        raise HTTPException(status_code=400, detail='Enter a removal reason (at least 10 characters)')
+
+    existing = await db.records.find_one({'id': rid}, {'_id': 0})
+    if not existing:
+        raise HTTPException(status_code=404, detail='Patient record not found')
+    if str(existing.get('updated_at') or '') != str(payload.expected_updated_at or ''):
+        raise HTTPException(status_code=409, detail='Record changed. Reload before removing a sample')
+    try:
+        removed, remaining = plan_registered_sample_removal(
+            existing, sample_id, payload.confirm_lab_number
+        )
+    except SampleRemovalError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+    # Keep the original numbered specimen in the audit snapshot, not among
+    # active samples. The dataset number counter is never decremented/reused.
+    timestamp = now_iso()
+    removal_event = {
+        'id': f'sample_removal_{uuid.uuid4().hex}',
+        'removed_at': timestamp,
+        'removed_by_user_id': user['user_id'],
+        'removed_by_email': user.get('email') or '',
+        'reason': reason,
+        'sample_id': sample_id,
+        'lab_number': removed.get('lab_number'),
+        'sample_type': removed.get('sample_type'),
+        'dataset': removed.get('dataset') or existing.get('dataset'),
+        'sample_snapshot': copy.deepcopy(removed),
+    }
+    first = remaining[0]
+    compatibility = _legacy_from_samples(remaining)
+    updated = await db.records.update_one(
+        {'id': rid, 'updated_at': existing.get('updated_at')},
+        {
+            '$set': {
+                'samples': remaining,
+                'dataset': first.get('dataset') or existing.get('dataset'),
+                'lab_number': first.get('lab_number'),
+                'updated_at': timestamp,
+                **compatibility,
+            },
+            '$push': {'sample_removal_history': removal_event},
+        },
+    )
+    if updated.matched_count != 1:
+        raise HTTPException(status_code=409, detail='Record changed during removal. Reload and retry')
+    return {
+        'ok': True,
+        'removed_sample_id': sample_id,
+        'removed_lab_number': removed.get('lab_number'),
+        'remaining_samples': len(remaining),
+        'audit_event_id': removal_event['id'],
+        'updated_at': timestamp,
+    }
 
 
 @api_router.delete("/records/{rid}")

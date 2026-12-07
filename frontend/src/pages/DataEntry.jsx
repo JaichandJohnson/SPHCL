@@ -250,6 +250,11 @@ export default function DataEntry() {
   const [saving, setSaving] = useState(false);
   const [backdateConfirmation, setBackdateConfirmation] = useState(null);
   const [masterUnlocked, setMasterUnlocked] = useState(false);
+  const [sampleRemovalTarget, setSampleRemovalTarget] = useState(null);
+  const [sampleRemovalReason, setSampleRemovalReason] = useState("");
+  const [sampleRemovalConfirmation, setSampleRemovalConfirmation] = useState("");
+  const [sampleRemovalHistory, setSampleRemovalHistory] = useState([]);
+  const [removingSample, setRemovingSample] = useState(false);
   const [nextLabNumber, setNextLabNumber] = useState(null);
 
   const [sampleDialogOpen, setSampleDialogOpen] = useState(false);
@@ -328,6 +333,8 @@ export default function DataEntry() {
     setPatientSearch("");
     setPatientMatches([]);
     setNextLabNumber(null);
+    setSampleRemovalHistory([]);
+    setSampleRemovalTarget(null);
 
     const load = async () => {
       try {
@@ -370,6 +377,7 @@ export default function DataEntry() {
           };
           cleanSnapshot.current = JSON.stringify(loadedForm);
           setForm(loadedForm);
+          setSampleRemovalHistory(Array.isArray(record.sample_removal_history) ? record.sample_removal_history : []);
         }
         if (!cancelled) setFormReady(true);
       } catch (error) {
@@ -895,8 +903,36 @@ export default function DataEntry() {
   };
 
   const removeSample = (index) => {
-    if (id && form.samples[index]?.lab_number) {
-      toast.error("Registered samples cannot be removed through ordinary editing");
+    const sample = form.samples[index];
+    if (id && sample?.lab_number) {
+      if (!masterUnlocked) {
+        toast.error("Unlock Master Data to remove a registered sample.");
+        return;
+      }
+      if (isDirty) {
+        toast.error("Save or discard other edits before removing a registered sample.");
+        return;
+      }
+      if (form.samples.length <= 1) {
+        toast.error("The last remaining registered sample cannot be removed.");
+        return;
+      }
+      if ((sample.tests || []).some((test) =>
+        ["result1", "result2", "result_date", "remarks"].some((field) =>
+          String(test[field] || "").trim()
+        )
+      ) || String(sample.remarks || "").trim()) {
+        toast.error("Samples with results, result dates, or remarks cannot be removed.");
+        return;
+      }
+      setSampleRemovalTarget({
+        id: sample.id,
+        labNumber: sample.lab_number,
+        sampleType: sample.sample_type,
+        dataset: sample.dataset,
+      });
+      setSampleRemovalReason("");
+      setSampleRemovalConfirmation("");
       return;
     }
     setForm((current) => ({
@@ -905,6 +941,43 @@ export default function DataEntry() {
         (_, sampleIndex) => sampleIndex !== index
       ),
     }));
+  };
+
+  const confirmAdminSampleRemoval = async () => {
+    const target = sampleRemovalTarget;
+    if (!id || !target || removingSample) return;
+    const reason = sampleRemovalReason.trim();
+    if (isDirty) {
+      toast.error("Reload or save other changes before removing the sample.");
+      return;
+    }
+    if (reason.length < 10 || sampleRemovalConfirmation.trim() !== target.labNumber) {
+      toast.error("Enter a reason and type the exact laboratory number to confirm.");
+      return;
+    }
+    setRemovingSample(true);
+    try {
+      await api.post(
+        "/records/" + encodeURIComponent(id) + "/samples/" +
+          encodeURIComponent(target.id) + "/admin-remove",
+        {
+          reason,
+          confirm_lab_number: sampleRemovalConfirmation.trim(),
+          expected_updated_at: form.expected_updated_at,
+        }
+      );
+      setSampleRemovalTarget(null);
+      toast.success("Registered sample " + target.labNumber + " removed; audit history preserved.");
+      nav("/records");
+    } catch (error) {
+      if (error?.response?.status === 403) setMasterUnlocked(false);
+      toast.error(
+        error?.response?.data?.detail ||
+        "Sample could not be removed. Refresh the record and try again."
+      );
+    } finally {
+      setRemovingSample(false);
+    }
   };
 
   const save = async (event, switchDataset = null, backdateConfirmed = false) => {
@@ -1510,6 +1583,23 @@ export default function DataEntry() {
                 </table>
               </div>
             </div>
+            {id && masterUnlocked && sampleRemovalHistory.length > 0 && (
+              <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <div className="text-sm font-semibold text-slate-800">Administrator sample removal history</div>
+                <div className="mt-2 space-y-2">
+                  {sampleRemovalHistory.map((entry, index) => (
+                    <div key={entry.id || index} className="rounded border bg-white p-2 text-xs">
+                      <div className="font-semibold">
+                        {entry.lab_number || "Unknown lab number"} — {entry.sample_type || "Sample"}
+                      </div>
+                      <div>Removed: {entry.removed_at ? new Date(entry.removed_at).toLocaleString() : "Unknown time"}</div>
+                      <div>By: {entry.removed_by_email || entry.removed_by_user_id || "Unknown"}</div>
+                      <div className="whitespace-pre-wrap">Reason: {entry.reason || "Not recorded"}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="md:col-span-2">
@@ -1662,6 +1752,64 @@ export default function DataEntry() {
           </div>
         </form>
       </Card>
+
+      <Dialog
+        open={Boolean(sampleRemovalTarget)}
+        onOpenChange={(open) => { if (!open && !removingSample) setSampleRemovalTarget(null); }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Administrator — Remove registered sample</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-slate-700">
+            Remove only the <strong>{sampleRemovalTarget?.sampleType}</strong> sample
+            with lab number <strong>{sampleRemovalTarget?.labNumber}</strong>?
+            All other registered samples and their results will be retained.
+          </p>
+          <p className="text-xs text-amber-700">
+            This action requires an active Master Data unlock, cannot remove samples
+            with recorded results or remarks, and is recorded in the audit history.
+            The laboratory number will not be reused.
+          </p>
+          <div className="space-y-1">
+            <Label htmlFor="admin-sample-removal-reason">Reason for removal (required, minimum 10 characters)</Label>
+            <Textarea
+              id="admin-sample-removal-reason"
+              value={sampleRemovalReason}
+              onChange={(event) => setSampleRemovalReason(event.target.value)}
+              maxLength={1000}
+              rows={3}
+              placeholder="Explain why this registered sample was added incorrectly"
+              disabled={removingSample}
+            />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="admin-sample-removal-confirm">Type the laboratory number to confirm</Label>
+            <Input
+              id="admin-sample-removal-confirm"
+              value={sampleRemovalConfirmation}
+              onChange={(event) => setSampleRemovalConfirmation(event.target.value)}
+              placeholder={sampleRemovalTarget?.labNumber || ""}
+              autoComplete="off"
+              disabled={removingSample}
+            />
+          </div>
+          <DialogFooter className="flex gap-2">
+            <Button type="button" variant="outline" disabled={removingSample} onClick={() => setSampleRemovalTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={removingSample || sampleRemovalReason.trim().length < 10 ||
+                sampleRemovalConfirmation.trim() !== sampleRemovalTarget?.labNumber}
+              onClick={confirmAdminSampleRemoval}
+            >
+              {removingSample ? "Removing…" : "Remove registered sample"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog
         open={backdateConfirmation !== null}
