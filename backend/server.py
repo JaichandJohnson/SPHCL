@@ -18,6 +18,8 @@ from pathlib import Path
 from pydantic import BaseModel, Field, ConfigDict
 from typing import List, Optional, Dict, Any
 from datetime import datetime, timezone, timedelta
+from zoneinfo import ZoneInfo
+from admin_backdate_rules import AdminBackdateError, validate_admin_backdate_override
 from backup_service import register_backup, perform_backup
 from sample_removal_rules import SampleRemovalError, plan_registered_sample_removal
 
@@ -215,6 +217,8 @@ class LabRecordCreate(BaseModel):
     pertussis_sequence_year: Optional[int] = None
     samples: List[SampleItem] = Field(default_factory=list)
     auto_assign_tests: bool = False
+    admin_backdate_override: bool = False
+    admin_backdate_reason: Optional[str] = None
     remarks: Optional[str] = None
 
     # Backward-compatible old fields.
@@ -2127,7 +2131,25 @@ def _protect_existing_samples(existing_samples, submitted_samples):
 
 
 @api_router.post("/records", response_model=LabRecord)
-async def create_record(payload: LabRecordCreate, user=Depends(get_current_user)):
+async def create_record(
+    payload: LabRecordCreate,
+    request: Request = None,
+    user=Depends(get_current_user),
+):
+    # The current-number / historical-date exception requires an active
+    # Master Data unlock on the authenticated browser session.
+    try:
+        override_reason = validate_admin_backdate_override(
+            payload.date, payload.admin_backdate_override,
+            payload.admin_backdate_reason,
+            datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat(),
+        )
+    except AdminBackdateError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    if override_reason:
+        if request is None:
+            raise HTTPException(status_code=403, detail="Administrator authorization is required for backdated registration")
+        await require_master_access(request, user)
     dataset_doc = await get_dataset(payload.dataset)
     samples = await _samples_from_payload(payload, dataset_doc)
     if not samples:
@@ -2136,7 +2158,8 @@ async def create_record(payload: LabRecordCreate, user=Depends(get_current_user)
     _validate_unique_sample_types(samples)
     _validate_not_tested_reasons(samples)
     _validate_result_dates(payload.date, samples, payload.result_date)
-    await _check_lab_date_order(payload.date, samples)
+    if not override_reason:
+        await _check_lab_date_order(payload.date, samples)
 
     # Create requests must never inherit lab numbers from a stale edit form.
     # The server alone allocates numbers for newly registered samples.
@@ -2191,7 +2214,8 @@ async def create_record(payload: LabRecordCreate, user=Depends(get_current_user)
                 sample.get("dataset") or dataset_doc["key"]
             )
 
-    await _check_lab_date_order(payload.date, samples)
+    if not override_reason:
+        await _check_lab_date_order(payload.date, samples)
     lab_number = samples[0]["lab_number"]
     patient_id = await generate_patient_id()
     compatibility = _legacy_from_samples(samples)
@@ -2218,6 +2242,16 @@ async def create_record(payload: LabRecordCreate, user=Depends(get_current_user)
         **compatibility,
     )
     doc = rec.model_dump()
+    if override_reason:
+        doc["admin_backdate_registration"] = {
+            "override_type": "chronological_lab_sequence",
+            "record_date": payload.date,
+            "actual_entry_at": now_iso(),
+            "authorized_by_user_id": user["user_id"],
+            "authorized_by_email": user.get("email") or "",
+            "reason": override_reason,
+            "allocated_lab_numbers": [str(s.get("lab_number") or "") for s in samples],
+        }
     doc["created_at"] = doc["created_at"].isoformat()
     doc["updated_at"] = doc["updated_at"].isoformat()
     await db.records.insert_one(doc)

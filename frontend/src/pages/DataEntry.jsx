@@ -249,6 +249,9 @@ export default function DataEntry() {
   const [institutions, setInstitutions] = useState([]);
   const [saving, setSaving] = useState(false);
   const [backdateConfirmation, setBackdateConfirmation] = useState(null);
+  const [adminBackdateOverride, setAdminBackdateOverride] = useState(false);
+  const [adminBackdateReason, setAdminBackdateReason] = useState("");
+  const [existingBackdateAudit, setExistingBackdateAudit] = useState(null);
   const [masterUnlocked, setMasterUnlocked] = useState(false);
   const [sampleRemovalTarget, setSampleRemovalTarget] = useState(null);
   const [sampleRemovalReason, setSampleRemovalReason] = useState("");
@@ -281,6 +284,9 @@ export default function DataEntry() {
     cleanSnapshot.current = JSON.stringify(blank);
     cleanRecordId.current = null;
     setForm(blank);
+    setAdminBackdateOverride(false);
+    setAdminBackdateReason("");
+    setExistingBackdateAudit(null);
     setSampleDialogOpen(false);
     setEditingSampleIndex(-1);
     setSampleDraft(newSample(dataset));
@@ -326,6 +332,9 @@ export default function DataEntry() {
     cleanRecordId.current = id || null;
     setFormReady(false);
     setForm(blank);
+    setAdminBackdateOverride(false);
+    setAdminBackdateReason("");
+    setExistingBackdateAudit(null);
     setSampleDialogOpen(false);
     setEditingSampleIndex(-1);
     setSampleDraft(newSample(getSavedDataset()));
@@ -377,6 +386,7 @@ export default function DataEntry() {
           };
           cleanSnapshot.current = JSON.stringify(loadedForm);
           setForm(loadedForm);
+          setExistingBackdateAudit(record.admin_backdate_registration || null);
           setSampleRemovalHistory(Array.isArray(record.sample_removal_history) ? record.sample_removal_history : []);
         }
         if (!cancelled) setFormReady(true);
@@ -999,6 +1009,16 @@ export default function DataEntry() {
       return false;
     }
 
+    if (!id && adminBackdateOverride && (!masterUnlocked || form.date >= localDateValue())) {
+      toast.error("Administrator backdating requires an earlier date and an active Master Data unlock.");
+      return false;
+    }
+    if (!id && adminBackdateOverride &&
+      (adminBackdateReason.trim().length < 10 || adminBackdateReason.trim().length > 1000)) {
+      toast.error("Enter an override reason between 10 and 1000 characters.");
+      return false;
+    }
+
     // Confirm backdating before any write, including Save & Switch.
     // Existing server-side date and lab-number validations still apply.
     if (!backdateConfirmed && form.date < localDateValue()) {
@@ -1058,6 +1078,10 @@ export default function DataEntry() {
         epid_number: form.epid_number || null,
         samples,
         ...(id ? { expected_updated_at: form.expected_updated_at || undefined } : {}),
+        ...(!id && adminBackdateOverride && masterUnlocked && form.date < localDateValue() ? {
+          admin_backdate_override: true,
+          admin_backdate_reason: adminBackdateReason.trim(),
+        } : {}),
         remarks: form.remarks || null,
 
         sample_type: firstSample.sample_type,
@@ -1164,6 +1188,8 @@ export default function DataEntry() {
       const blank = emptyForm(defaultDataset);
       cleanSnapshot.current = JSON.stringify(blank);
       setForm(blank);
+      setAdminBackdateOverride(false);
+      setAdminBackdateReason("");
       api
         .get("/lab-number/preview", {
           params: { dataset: defaultDataset },
@@ -1315,14 +1341,48 @@ export default function DataEntry() {
               data-testid={RECORDS.date}
               type="date"
               value={form.date}
-              onChange={(event) =>
+              onChange={(event) => {
+                setAdminBackdateOverride(false);
+                setAdminBackdateReason("");
                 setForm((current) => ({
                   ...current,
                   date: event.target.value,
-                }))
-              }
+                }));
+              }}
             />
           </Field>
+
+          {!id && masterUnlocked && form.date && form.date < localDateValue() && (
+            <div className="md:col-span-2 rounded-xl border border-amber-200 bg-amber-50 p-4">
+              <label className="flex items-start gap-2 text-sm font-semibold text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={adminBackdateOverride}
+                  onChange={(event) => setAdminBackdateOverride(event.target.checked)}
+                  className="mt-1"
+                />
+                Administrator — Override chronological lab-number/date restriction
+              </label>
+              <p className="mt-2 text-xs text-slate-700">
+                The next unused laboratory number will still be allocated automatically.
+                The earlier registration date, actual entry timestamp, reason, and authorized
+                user will be recorded for audit. Existing numbers are never reused.
+              </p>
+              {adminBackdateOverride && (
+                <div className="mt-3">
+                  <Label htmlFor="admin-backdate-reason">Reason for backdated registration (required)</Label>
+                  <Textarea
+                    id="admin-backdate-reason"
+                    rows={2}
+                    maxLength={1000}
+                    value={adminBackdateReason}
+                    onChange={(event) => setAdminBackdateReason(event.target.value)}
+                    placeholder="Explain why this specimen requires a historical registration date"
+                  />
+                </div>
+              )}
+            </div>
+          )}
 
           <Field label="Age">
             <div className="grid grid-cols-3 gap-2">
@@ -1602,6 +1662,22 @@ export default function DataEntry() {
             )}
           </div>
 
+          {id && masterUnlocked && existingBackdateAudit && (
+            <div className="md:col-span-2 rounded-xl border border-amber-200 bg-amber-50 p-3">
+              <div className="text-sm font-semibold text-slate-800">Administrator backdated registration audit</div>
+              <div className="mt-1 text-xs text-slate-700">
+                Registration date: {existingBackdateAudit.record_date || "—"};
+                actual entry: {existingBackdateAudit.actual_entry_at
+                  ? new Date(existingBackdateAudit.actual_entry_at).toLocaleString()
+                  : "—"}; authorized by {existingBackdateAudit.authorized_by_email ||
+                    existingBackdateAudit.authorized_by_user_id || "—"}.
+              </div>
+              <div className="mt-1 whitespace-pre-wrap text-xs text-slate-700">
+                Reason: {existingBackdateAudit.reason || "—"}
+              </div>
+            </div>
+          )}
+
           <div className="md:col-span-2">
             <Field label="Overall Remarks">
               <Textarea
@@ -1823,8 +1899,9 @@ export default function DataEntry() {
           </DialogHeader>
           <p className="text-sm text-slate-600">
             The registration date ({form.date}) is earlier than today ({localDateValue()}).
-            Do you want to continue saving this record? Existing date and lab number
-            sequencing validations will still apply.
+            {adminBackdateOverride && !id
+              ? "Administrator override is selected. The next unused laboratory number will be assigned, the chronological date-sequence restriction will be bypassed, and the reason will be audited."
+              : "Do you want to continue saving this record? Existing date and lab number sequencing validations will still apply."}
           </p>
           <DialogFooter className="flex gap-2">
             <Button type="button" variant="outline" disabled={saving} onClick={() => setBackdateConfirmation(null)}>
