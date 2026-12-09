@@ -3951,6 +3951,21 @@ async def _get_smo_monthly_report(month: str):
         name = str(panel.get("name") or "").strip()
         if name:
             catalogue[panel["dataset"]].add(name)
+    # Historical registrations may retain assays deleted from the current
+    # Test Master. Include these too, even if no result was finished this month.
+    historical = db.records.aggregate([
+        {"$unwind": "$samples"},
+        {"$match": {"samples.dataset": {"$in": ["routine", "special_serology"]}}},
+        {"$unwind": "$samples.tests"},
+        {"$group": {"_id": {"dataset": "$samples.dataset",
+                             "test": "$samples.tests.test"}}},
+    ])
+    async for entry in historical:
+        key = entry.get("_id") or {}
+        dataset = key.get("dataset")
+        name = str(key.get("test") or "").strip()
+        if dataset in catalogue and name:
+            catalogue[dataset].add(name)
     return aggregate_smo(month, records, {
         dataset: sorted(names) for dataset, names in catalogue.items()
     })
