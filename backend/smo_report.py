@@ -53,9 +53,10 @@ ALIASES = {
     "Enterovirus": ["enterovirus pcr"],
     "AHBs": ["hbsag", "hbs ag", "hepatitis b surface antigen", "ahbs"],
     "HBe Ag": ["hbeag", "hbe ag"],
-    "Anti HBe": ["anti hbe", "hbe antibody"],
+    "Anti HBe": ["anti hbe", "hbe antibody", "anti hbeag"],
+
     "CA 19.9": ["ca 19 9"],
-    "Anti HBc Total": ["anti hbc total", "hbc total"],
+    "Anti HBc Total": ["anti hbc total", "hbc total", "anti hbc total antibody"],
     "HBc IgM": ["hbc igm", "anti hbc igm"],
     "H. pylori IgG": ["h pylori igg", "helicobacter pylori igg"],
     "CMV IgG": ["cmv igg", "cytomegalovirus igg"],
@@ -167,10 +168,26 @@ def panel_completions(sample, start, end):
     return events
 
 
-def aggregate(month, records):
+def aggregate(month, records, catalogue=None):
     start, end = month_bounds(month)
-    counts = {name: {"name": name, "completed": 0, "positive": 0, "remarks": ""}
-              for name in PCR_KEYS + VPD_KEYS}
+    # Counts are keyed by laboratory dataset: similarly named assays in
+    # Routine and Special Serology are never added to the wrong section.
+    counts = {(ds, name): {"name": name, "completed": 0, "positive": 0, "remarks": ""}
+              for ds, labels in (("routine", PCR_KEYS), ("special_serology", VPD_KEYS))
+              for name in labels}
+    extra_names = {"routine": set(), "special_serology": set()}
+    catalogue = catalogue or {}
+    for ds in ("routine", "special_serology"):
+        for raw_name in catalogue.get(ds, []):
+            name = str(raw_name or "").strip()
+            if not name:
+                continue
+            mapped = ALIAS_INDEX.get(norm(name))
+            allowed = PCR_KEYS if ds == "routine" else VPD_KEYS
+            label = mapped if mapped in allowed else name
+            counts.setdefault((ds, label), {"name": label, "completed": 0, "positive": 0, "remarks": ""})
+            if label not in allowed:
+                extra_names[ds].add(label)
     surveillance = {key: defaultdict(lambda: {"samples": set(), "completed_tests": 0, "positive_tests": 0,
                                               "measles": 0, "rubella": 0, "organisms": Counter()})
                     for key in DATASETS}
@@ -225,17 +242,16 @@ def aggregate(month, records):
                 name = str(t.get("test") or "").strip()
                 if not name:
                     continue
-                label = ALIAS_INDEX.get(norm(name))
-                if label is None:
-                    if ds in {"routine", "special_serology"}:
-                        unmatched[(ds, name)] += 1
-                    continue
                 if ds not in {"routine", "special_serology"}:
+                    # Dedicated surveillance datasets keep their original tables.
                     continue
-                if ds == "routine" and label in VPD_KEYS:
-                    # A VPD assay recorded in Routine must still appear on VPD pages.
-                    pass
-                row = counts[label]
+                allowed = PCR_KEYS if ds == "routine" else VPD_KEYS
+                mapped = ALIAS_INDEX.get(norm(name))
+                label = mapped if mapped in allowed else name
+                row = counts.setdefault((ds, label),
+                    {"name": label, "completed": 0, "positive": 0, "remarks": ""})
+                if label not in allowed:
+                    extra_names[ds].add(label)
                 row["completed"] += 1
                 if bucket(t) == "positive":
                     row["positive"] += 1
@@ -248,8 +264,14 @@ def aggregate(month, records):
         sid = definition["id"]
         if definition["kind"] == "test":
             rows = []
-            for label in definition["rows"]:
-                entry = counts[label]
+            ds = "routine" if sid.startswith("pcr") else "special_serology"
+            names = list(definition["rows"])
+            if sid in {"pcr2", "vpd2"}:
+                # New catalogue assays (including zero-completion tests) follow
+                # the original conference slide list alphabetically.
+                names.extend(sorted(extra_names[ds], key=str.casefold))
+            for label in names:
+                entry = counts[(ds, label)]
                 detail = entry.get("_details", Counter())
                 remarks = "; ".join(f"{name} ({qty})" for name, qty in detail.most_common(4))
                 rows.append({"name": label, "completed": entry["completed"],
@@ -281,10 +303,20 @@ def aggregate(month, records):
                 {"dataset": ds, "test": test, "count": count}
                 for (ds, test), count in sorted(unmatched.items(), key=lambda item: (-item[1], item[0]))[:150]
             ],
+            "zero_activity_tests": [
+                {"dataset": ds, "test": label}
+                for (ds, label), entry in sorted(counts.items())
+                if entry["completed"] == 0
+            ],
+            "catalogue_test_counts": {
+                "routine": len([key for key in counts if key[0] == "routine"]),
+                "special_serology": len([key for key in counts if key[0] == "special_serology"]),
+            },
             "notes": [
                 "PCR/VPD tables count completed test or complete panel occurrences, not registrations.",
                 "Surveillance totals count completed individual tests (not registered specimens); the unique sample count is also available in the report data.",
                 "A panel is counted only when every configured component has a performed result; its completion month is the latest component result date.",
                 "Results are live data, not a locked historical snapshot. Subsequent corrections can change monthly figures.",
-                "Review unmapped completed tests and clinical remarks before submitting the conference report.",
+                "All configured Routine tests are listed under PCR and all Special Serology tests under VPD, even when not performed this month.",
+                "Review test names, panel versus component counts, and clinical remarks before submitting the conference report.",
             ]}

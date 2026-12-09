@@ -89,38 +89,48 @@ def build_pptx(report):
     _text_box(cover,0.85,4.05,11,0.7,label,24,True,RGBColor(103,226,228))
     _text_box(cover,0.85,6.65,11,0.5,
               "State Public Health & Clinical Laboratory, Thiruvananthapuram",15,False,WHITE)
-    for index,section in enumerate(report["sections"],start=2):
-        slide=ppt.slides.add_slide(ppt.slide_layouts[6])
-        band=slide.shapes.add_shape(MSO_SHAPE.RECTANGLE,0,0,ppt.slide_width,Inches(0.16))
-        band.fill.solid();band.fill.fore_color.rgb=TEAL
-        band.line.fill.background()
-        _text_box(slide,0.60,0.42,12.0,0.63,section["title"],25,True,NAVY)
-        _text_box(slide,0.62,1.06,12,0.35,f"Results completed: {start} to {end}",11,False,INK)
+    slide_number=1
+    for section in report["sections"]:
         columns=table_columns(section)
         entries=table_data(section)
-        rows=len(entries)+1
-        available=5.25
-        row_height=min(0.43, available/rows)
-        table_shape=slide.shapes.add_table(rows,len(columns),
-            Inches(0.57),Inches(1.58),Inches(12.2),Inches(max(0.5,row_height*rows)))
-        table=table_shape.table
-        widths=([5.4,1.8,1.55,3.45] if len(columns)==4
-                else [5.7,2.15,2.15,2.20])
-        for i,w in enumerate(widths):
-            table.columns[i].width=Inches(w)
-        for i,(heading,key) in enumerate(columns):
-            cell=table.cell(0,i)
-            cell.fill.solid();cell.fill.fore_color.rgb=NAVY
-            _set_text(cell,heading,10,True,WHITE)
-        for ri,row in enumerate(entries,1):
-            for ci,(_,key) in enumerate(columns):
-                cell=table.cell(ri,ci)
-                cell.fill.solid()
-                cell.fill.fore_color.rgb=PALE if ri%2==0 else WHITE
-                _set_text(cell,row.get(key,""),10,ri==len(entries) and row.get("name")=="Total",INK)
-        _text_box(slide,0.58,6.90,11.5,0.30,
-                  "Result-completion cohort  •  Data are live; review unmapped tests and clinical notes",9,False,INK)
-        _text_box(slide,12.2,6.90,0.5,0.25,str(index),9,False,INK)
+        # New catalogue tests can make a fixed conference page much longer.
+        # Keep readable 10pt tables by continuing each section on extra slides.
+        chunk_size=15
+        chunks=[entries[i:i+chunk_size] for i in range(0,len(entries),chunk_size)] or [[]]
+        for chunk_index,chunk in enumerate(chunks):
+            slide=ppt.slides.add_slide(ppt.slide_layouts[6])
+            slide_number+=1
+            band=slide.shapes.add_shape(MSO_SHAPE.RECTANGLE,0,0,ppt.slide_width,Inches(0.16))
+            band.fill.solid();band.fill.fore_color.rgb=TEAL
+            band.line.fill.background()
+            title=section["title"]
+            if len(chunks)>1:
+                title+=f" ({chunk_index+1}/{len(chunks)})"
+            _text_box(slide,0.60,0.42,12.0,0.63,title,25,True,NAVY)
+            _text_box(slide,0.62,1.06,12,0.35,f"Results completed: {start} to {end}",11,False,INK)
+            rows=len(chunk)+1
+            row_height=min(0.39, 5.25/max(1,rows))
+            table_shape=slide.shapes.add_table(rows,len(columns),
+                Inches(0.57),Inches(1.58),Inches(12.2),Inches(max(0.5,row_height*rows)))
+            table=table_shape.table
+            widths=([5.4,1.8,1.55,3.45] if len(columns)==4
+                    else [5.7,2.15,2.15,2.20])
+            for ci,w in enumerate(widths):
+                table.columns[ci].width=Inches(w)
+            for ci,(heading,key) in enumerate(columns):
+                cell=table.cell(0,ci)
+                cell.fill.solid();cell.fill.fore_color.rgb=NAVY
+                _set_text(cell,heading,10,True,WHITE)
+            for ri,row in enumerate(chunk,1):
+                for ci,(_,key) in enumerate(columns):
+                    cell=table.cell(ri,ci)
+                    cell.fill.solid()
+                    cell.fill.fore_color.rgb=PALE if ri%2==0 else WHITE
+                    _set_text(cell,row.get(key,""),10,
+                              ri==len(chunk) and row.get("name")=="Total",INK)
+            _text_box(slide,0.58,6.90,11.5,0.30,
+                      "Completed tests  •  Data are live; verify assay catalogue and remarks",9,False,INK)
+            _text_box(slide,12.2,6.90,0.5,0.25,str(slide_number),9,False,INK)
     closing=ppt.slides.add_slide(ppt.slide_layouts[6])
     closing.background.fill.solid()
     closing.background.fill.fore_color.rgb=NAVY

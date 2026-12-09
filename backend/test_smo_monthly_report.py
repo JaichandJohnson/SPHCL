@@ -72,6 +72,59 @@ class SMOReportTests(unittest.TestCase):
             ]}]}])
         self.assertEqual(data["unmapped_completed_tests"][0]["test"],"Novel Assay PCR")
 
+    def test_all_november_unmapped_assays_appear_in_correct_sections(self):
+        routine = [
+            "Herpes Simplex Virus 1 PCR", "Herpes Simplex Virus 2 PCR",
+            "Adenovirus PCR", "Human Herpes Virus 6 PCR", "Human Herpes Virus 7 PCR",
+            "Parechovirus PCR", "Parvovirus B19 PCR", "Varicella Zoster Virus PCR",
+            "Bacterial Gastroenteritis Panel", "Campylobacter coli/jejuni/lari PCR",
+            "Salmonella spp. PCR", "Shigella spp. PCR",
+            "Verotoxigenic Escherichia coli (VTEC) PCR",
+            "Clostridium difficile PCR", "Yersinia enterocolitica PCR",
+            "Mumps Virus PCR", "Dengue Virus PCR",
+            "Influenza A Virus (H1N1) PCR", "Influenza A Virus (H3N2) PCR",
+            "Influenza A Virus PCR", "Influenza B Virus PCR", "Influenza Panel",
+        ]
+        serology = ["Anti HBs titre", "Anti HBc Total Antibody", "Anti HBeAg"]
+        records = [
+            {"id": "routine", "samples": [{"id": "a", "dataset": "routine",
+              "tests": [{"id": str(index), "test": name, "result1": "Negative",
+                         "result_date": "2026-11-13"} for index, name in enumerate(routine)]}]},
+            {"id": "serology", "samples": [{"id": "b", "dataset": "special_serology",
+              "tests": [{"id": str(index), "test": name, "result1": "Negative",
+                         "result_date": "2026-11-13"} for index, name in enumerate(serology)]}]},
+        ]
+        report = aggregate("2026-11", records,
+            {"routine": routine + ["Unperformed PCR", "Unperformed PCR 2"],
+             "special_serology": serology + ["Unperformed Serology"]})
+        pcr = [r for section in report["sections"] if section["id"].startswith("pcr")
+               for r in section["rows"]]
+        vpd = [r for section in report["sections"] if section["id"].startswith("vpd")
+               for r in section["rows"]]
+        self.assertTrue(all(any(r["name"] == name or r["name"] == "Mumps Virus"
+                                for r in pcr) for name in routine))
+        self.assertTrue(any(r["name"] == "Anti HBs titre" for r in vpd))
+        self.assertEqual(next(r for r in vpd if r["name"] == "Anti HBc Total")["completed"], 1)
+        self.assertEqual(next(r for r in vpd if r["name"] == "Anti HBe")["completed"], 1)
+        self.assertFalse(report["unmapped_completed_tests"])
+        self.assertIn({"dataset": "routine", "test": "Unperformed PCR"},
+                      report["zero_activity_tests"])
+        self.assertIn({"dataset": "special_serology", "test": "Unperformed Serology"},
+                      report["zero_activity_tests"])
+
+    def test_same_assay_label_stays_in_its_own_dataset(self):
+        records = [{"id": "r", "samples": [
+            {"id": "a", "dataset": "routine", "tests": [
+                {"test": "Some Assay", "result1": "Positive", "result_date": "2026-11-03"}]},
+            {"id": "b", "dataset": "special_serology", "tests": [
+                {"test": "Some Assay", "result1": "Negative", "result_date": "2026-11-04"}]},
+        ]}]
+        result = aggregate("2026-11", records)
+        pcr = [r for s in result["sections"] if s["id"].startswith("pcr") for r in s["rows"]]
+        vpd = [r for s in result["sections"] if s["id"].startswith("vpd") for r in s["rows"]]
+        self.assertEqual(next(r for r in pcr if r["name"] == "Some Assay")["positive"], 1)
+        self.assertEqual(next(r for r in vpd if r["name"] == "Some Assay")["positive"], 0)
+
     def test_duplicate_test_identifier_not_counted_twice(self):
         sample={"id":"s1","dataset":"routine","tests":[
             {"id":"x","test":"Leptospira PCR","result1":"Positive","result_date":"2026-08-03"},

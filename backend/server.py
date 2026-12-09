@@ -3926,7 +3926,34 @@ async def _get_smo_monthly_report(month: str):
     records = []
     async for record in db.records.find(query, projection):
         records.append(record)
-    return aggregate_smo(month, records)
+    # Read Test Master, dataset test lists, mapping-specific assays, and panel
+    # names, including assays with no tests completed in the selected month.
+    catalogue = {"routine": set(), "special_serology": set()}
+    async for dataset in db.datasets.find(
+        {"key": {"$in": ["routine", "special_serology"]}},
+        {"_id": 0, "key": 1, "tests": 1, "sample_mappings": 1}
+    ):
+        names = catalogue[dataset["key"]]
+        names.update(str(t).strip() for t in dataset.get("tests") or [] if str(t).strip())
+        for mapping in dataset.get("sample_mappings") or []:
+            names.update(str(t).strip() for t in mapping.get("tests") or [] if str(t).strip())
+    async for option in db.options.find(
+        {"type": "test", "dataset": {"$in": ["routine", "special_serology"]}},
+        {"_id": 0, "dataset": 1, "value": 1}
+    ):
+        value = str(option.get("value") or "").strip()
+        if value:
+            catalogue[option["dataset"]].add(value)
+    async for panel in db.panels.find(
+        {"dataset": {"$in": ["routine", "special_serology"]}, "active": {"$ne": False}},
+        {"_id": 0, "dataset": 1, "name": 1}
+    ):
+        name = str(panel.get("name") or "").strip()
+        if name:
+            catalogue[panel["dataset"]].add(name)
+    return aggregate_smo(month, records, {
+        dataset: sorted(names) for dataset, names in catalogue.items()
+    })
 
 
 @api_router.get("/reports/smo-monthly")
