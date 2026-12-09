@@ -58,7 +58,7 @@ export default function SMOMonthlyReport() {
         <h2 className="text-lg font-semibold">SMO Monthly Conference Report</h2>
         <p className="text-sm text-slate-600">
           Counts use completed tests with a recorded result date in the selected month.
-          Surveillance sections show distinct specimens with completed tests. Reports use
+          Surveillance tables also count completed tests, with positive tests shown separately. Reports use
           current LIMS results and can change after corrections.
         </p>
         <div className="flex flex-wrap items-end gap-3">
@@ -102,7 +102,7 @@ export default function SMOMonthlyReport() {
                   <thead className="bg-slate-100 text-left">
                     <tr>
                       <th className="p-2">{section.kind === "hospital" ? "Hospital" : section.kind === "test" ? "Test" : "District"}</th>
-                      <th className="p-2">{section.kind === "test" ? "Tests completed" : "Samples with completed tests"}</th>
+                      <th className="p-2">{"Tests completed"}</th>
                       {section.id === "mr" ? (
                         <><th className="p-2">Measles positive</th><th className="p-2">Rubella positive</th></>
                       ) : (
