@@ -21,3 +21,36 @@ def validate_admin_backdate_override(registration_date: str, enabled: bool, reas
     if not 10 <= len(cleaned) <= 1000:
         raise AdminBackdateError("Enter a reason between 10 and 1000 characters for the administrator override")
     return cleaned
+
+def preserves_authorized_backdated_registration(existing, proposed_date: str, proposed_samples: list) -> bool:
+    """Allow result entry only when the originally approved registration stays intact.
+
+    No new specimens, altered lab numbers, changed datasets, or changed registration
+    dates are exempted from chronological sequence validation.
+    """
+    audit = existing.get("admin_backdate_registration")
+    if not isinstance(audit, dict) or audit.get("override_type") != "chronological_lab_sequence":
+        return False
+    if str(proposed_date or "") != str(existing.get("date") or ""):
+        return False
+    if str(audit.get("record_date") or "") != str(existing.get("date") or ""):
+        return False
+    previous = existing.get("samples") or []
+    if not previous or len(previous) != len(proposed_samples or []):
+        return False
+    previous_by_id = {str(s.get("id") or ""): s for s in previous}
+    if "" in previous_by_id or len(previous_by_id) != len(previous):
+        return False
+    seen = set()
+    for sample in proposed_samples:
+        sid = str(sample.get("id") or "")
+        old = previous_by_id.get(sid)
+        if not sid or sid in seen or old is None:
+            return False
+        seen.add(sid)
+        for field in ("dataset", "lab_number", "sample_type"):
+            if str(old.get(field) or "").strip().casefold() != str(sample.get(field) or "").strip().casefold():
+                return False
+    numbers = sorted(str(s.get("lab_number") or "") for s in previous)
+    authorized_numbers = sorted(str(n or "") for n in audit.get("allocated_lab_numbers") or [])
+    return bool(authorized_numbers) and numbers == authorized_numbers
