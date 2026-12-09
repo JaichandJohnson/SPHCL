@@ -22,6 +22,8 @@ from zoneinfo import ZoneInfo
 from admin_backdate_rules import AdminBackdateError, validate_admin_backdate_override, preserves_authorized_backdated_registration
 from backup_service import register_backup, perform_backup
 from sample_removal_rules import SampleRemovalError, plan_registered_sample_removal
+from smo_report import aggregate as aggregate_smo, month_bounds as smo_month_bounds
+from smo_report_export import build_pptx as build_smo_pptx, build_xlsx as build_smo_xlsx
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
@@ -3901,6 +3903,65 @@ async def _monthly_summary_data(month: str, selected: List[str]):
     return {"month": month, "generated_at": datetime.now(timezone.utc).isoformat(),
             "datasets": sorted(keys), "rows": list(rows.values()), "totals": totals,
             "testing": sorted(tests.values(), key=lambda r: (r["dataset_name"], r["item_type"], r["test"]))}
+
+
+class SMORemarksPayload(BaseModel):
+    remarks: Dict[str, str] = Field(default_factory=dict)
+
+
+async def _get_smo_monthly_report(month: str):
+    try:
+        start, end = smo_month_bounds(month)
+    except ValueError as err:
+        raise HTTPException(status_code=422, detail=str(err)) from err
+    # The query includes historical registrations completed within this month.
+    # Explicit projection avoids loading unrelated personal data for report math.
+    query = {"$or": [
+        {"samples.tests.result_date": {"$gte": start, "$lt": end}},
+        {"tests.result_date": {"$gte": start, "$lt": end}},
+    ]}
+    projection = {"_id": 0, "id": 1, "date": 1, "district": 1,
+                  "requesting_institution": 1, "dataset": 1,
+                  "samples": 1, "tests": 1, "sample_type": 1, "lab_number": 1}
+    records = []
+    async for record in db.records.find(query, projection):
+        records.append(record)
+    return aggregate_smo(month, records)
+
+
+@api_router.get("/reports/smo-monthly")
+async def smo_monthly_report(month: str, user=Depends(get_current_user)):
+    return await _get_smo_monthly_report(month)
+
+
+@api_router.post("/reports/smo-monthly/export")
+async def smo_monthly_report_export(
+    month: str,
+    format: str,
+    payload: SMORemarksPayload,
+    user=Depends(get_current_user),
+):
+    if format not in {"pptx", "xlsx"}:
+        raise HTTPException(status_code=422, detail="Use pptx or xlsx format")
+    data = await _get_smo_monthly_report(month)
+    if len(payload.remarks) > 2000:
+        raise HTTPException(status_code=422, detail="Too many report remarks")
+    for section in data["sections"]:
+        for row in section["rows"]:
+            key = section["id"] + "::" + row["name"]
+            if key in payload.remarks:
+                value = payload.remarks[key]
+                if not isinstance(value, str) or len(value) > 1000:
+                    raise HTTPException(status_code=422, detail="Remarks must be text of 1000 characters or fewer")
+                row["remarks"] = value.strip()
+    content = build_smo_pptx(data) if format == "pptx" else build_smo_xlsx(data)
+    media_type = ("application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                  if format == "pptx" else
+                  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    return StreamingResponse(
+        content, media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="MDS_SMO_Monthly_{month}.{format}"'},
+    )
 
 
 @api_router.get("/reports/monthly-summary")

@@ -16,3 +16,5 @@ google-auth-oauthlib==1.2.2
 google-auth-httplib2==0.2.0
 APScheduler==3.11.0
 cryptography==45.0.5
+python-pptx==1.0.2
+XlsxWriter==3.2.0

@@ -6,6 +6,7 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
+import SMOMonthlyReport from "@/components/SMOMonthlyReport";
 import {
   ArrowCounterClockwise,
   CloudArrowUp,
@@ -211,7 +212,9 @@ export default function Reports() {
     setLoading(true);
 
     try {
-      if (tab === "monthly") {
+      if (tab === "smo") {
+        return; // the SMO component handles its own month selection and preview
+      } else if (tab === "monthly") {
         if (!monthlyKeys.length) throw new Error("Select a dataset");
         const response = await api.get("/reports/monthly-summary", {params: {month: monthlyMonth, datasets: monthlyKeys.join(",")}});
         setMonthly(response.data);
@@ -481,6 +484,7 @@ export default function Reports() {
     ["tat", "TAT Graph"],
     ["tat_report", "TAT Report"],
     ["monthly", "Monthly Summary"],
+    ["smo", "SMO Monthly Conference"],
   ];
 
   return (
@@ -509,6 +513,8 @@ export default function Reports() {
 
       {tab === "monthly" ? (
         <MonthlySummary data={monthly} month={monthlyMonth} setMonth={value => {setMonthlyMonth(value);setMonthly(null);}} datasets={datasets} selected={monthlyKeys} setSelected={value => {setMonthlyDatasets(value);setMonthly(null);}} run={run} loading={loading} />
+      ) : tab === "smo" ? (
+        <SMOMonthlyReport />
       ) : tab === "individual" ? (
         <IndividualReportSearch
           search={individualSearch}
