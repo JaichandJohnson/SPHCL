@@ -101,8 +101,14 @@ class SMOReportTests(unittest.TestCase):
                for r in section["rows"]]
         vpd = [r for section in report["sections"] if section["id"].startswith("vpd")
                for r in section["rows"]]
-        self.assertTrue(all(any(r["name"] == name or r["name"] == "Mumps Virus"
-                                for r in pcr) for name in routine))
+        expected_labels = {
+            "Mumps Virus PCR": "Mumps Virus",
+            "Varicella Zoster Virus PCR": "Varicella Zoster Virus",
+        }
+        self.assertTrue(all(
+            any(r["name"] == expected_labels.get(name, name) for r in pcr)
+            for name in routine
+        ))
         self.assertTrue(any(r["name"] == "Anti HBs titre" for r in vpd))
         self.assertEqual(next(r for r in vpd if r["name"] == "Anti HBc Total")["completed"], 1)
         self.assertEqual(next(r for r in vpd if r["name"] == "Anti HBe")["completed"], 1)
