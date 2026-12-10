@@ -141,7 +141,7 @@ class SMOReportTests(unittest.TestCase):
         self.assertEqual(data["total_completed_tests"],1)
 
 
-    def test_nvhcp_data_does_not_appear_in_quantitation_remarks(self):
+    def test_nvhcp_counts_distinct_patients_in_quantitation_remarks(self):
         records=[
             {"id":"p1","samples":[
                 {"id":"a","dataset":"routine","nvhcp_program":True,"tests":[
@@ -156,9 +156,9 @@ class SMOReportTests(unittest.TestCase):
         ]
         pcr={r["name"]:r for r in aggregate("2026-11",records)["sections"][0]["rows"]}
         self.assertEqual(pcr["Hepatitis B Virus quantitation"]["completed"],3)
-        self.assertEqual(pcr["Hepatitis B Virus quantitation"]["remarks"],"")
+        self.assertEqual(pcr["Hepatitis B Virus quantitation"]["remarks"],"NVHCP patients: 1")
         self.assertEqual(pcr["Hepatitis C Virus quantitation"]["completed"],1)
-        self.assertEqual(pcr["Hepatitis C Virus quantitation"]["remarks"],"")
+        self.assertEqual(pcr["Hepatitis C Virus quantitation"]["remarks"],"NVHCP patients: 1")
 
     def test_panel_component_with_standalone_source_remains_counted(self):
         sample={"id":"s","dataset":"routine",
