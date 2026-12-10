@@ -209,8 +209,10 @@ def main():
     if not args.apply:
         print("PREVIEW ONLY: no data changed. Review aliases and counts.")
         return
-    if not records and not institutions:
-        print("No changes necessary.")
+    current_duplicates = Counter(canonical for _, _, canonical in institutions)
+    if (not records and not master_variants
+            and all(count == 1 for count in current_duplicates.values())):
+        print("No changes necessary; records and Institution Master are already normalized.")
         return
 
     backup(mongo_uri, database, Path(args.backup_dir).resolve())
@@ -219,7 +221,7 @@ def main():
     print("Duplicate Institution Master aliases removed:", removed)
     print("Concurrent changes skipped:", conflicts)
     remaining = plan(db)
-    pending_master = sum(remaining[4].values())
+    pending_master = sum(remaining[3].values())
     by_name = Counter(canonical for _, _, canonical in remaining[1])
     pending_duplicates = sum(max(0, n - 1) for n in by_name.values())
     print("Remaining record aliases:", len(remaining[0]))
