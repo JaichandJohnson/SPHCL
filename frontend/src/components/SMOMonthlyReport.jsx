@@ -57,10 +57,10 @@ export default function SMOMonthlyReport() {
       <Card className="space-y-3 p-4">
         <h2 className="text-lg font-semibold">SMO Monthly Conference Report</h2>
         <p className="text-sm text-slate-600">
-          PCR/VPD tables count completed assays and panels using recorded result dates.
-          Rabies, Pertussis and Measles–Rubella surveillance count unique patient records
-          with completed results and unique positive patients. Other surveillance tables
-          count completed tests. Figures can change after corrections.
+          Each completed panel counts once, not once per component test. Positive panel
+          components and their counts appear in Remarks. Rabies, Pertussis and
+          Measles–Rubella surveillance count unique patients with completed results.
+          Figures can change after corrections.
         </p>
         <div className="flex flex-wrap items-end gap-3">
           <label className="space-y-1 text-sm font-medium">
@@ -87,9 +87,7 @@ export default function SMOMonthlyReport() {
           <Card className="p-4">
             <div className="flex flex-wrap gap-4 text-sm">
               <div><strong>Reporting period:</strong> {data.start} to {data.end_exclusive} (end exclusive)</div>
-              <div><strong>Completed test records:</strong> {data.total_completed_tests}</div>
-              <div><strong>Unmapped completed test names:</strong> {data.unmapped_completed_tests.length}</div>
-              <div><strong>Catalogued tests with zero completions:</strong> {data.zero_activity_tests?.length || 0}</div>
+              <div><strong>Individual results recorded:</strong> {data.total_completed_tests}</div>
             </div>
             <p className="mt-2 text-xs text-amber-800">
               Review all figures and remarks before circulation. Positive interpretations
@@ -149,40 +147,6 @@ export default function SMOMonthlyReport() {
               </div>
             </Card>
           ))}
-          <Card className="space-y-2 p-4">
-            <h3 className="font-semibold">Mapping audit: unmatched completed tests</h3>
-            <p className="text-sm text-slate-600">
-              Routine tests now appear under PCR and Special Serology tests under VPD, even when the name
-              is not in the original SMO template. Only completed assays outside the configured
-              datasets remain here, if any.
-            </p>
-            <div className="max-h-56 overflow-y-auto text-sm">
-              {data.unmapped_completed_tests.length
-                ? data.unmapped_completed_tests.map((row) => (
-                  <div key={row.dataset + row.test} className="border-b py-1">
-                    {row.dataset} · {row.test} ({row.count})
-                  </div>
-                ))
-                : "No unmatched completed test names."}
-            </div>
-          </Card>
-          <Card className="space-y-2 p-4">
-            <h3 className="font-semibold">Test catalogue — zero completions this month</h3>
-            <p className="text-sm text-slate-600">
-              Includes assays configured in the Routine and Special Serology Test Master,
-              sample mappings and active panels, even if no test was completed in the selected
-              month. PCR and VPD slides show these tests with zero counts.
-            </p>
-            <div className="max-h-72 overflow-y-auto text-sm">
-              {(data.zero_activity_tests || []).length
-                ? data.zero_activity_tests.map((row) => (
-                  <div key={row.dataset + row.test} className="border-b py-1">
-                    {row.dataset} · {row.test} (0)
-                  </div>
-                ))
-                : "Every configured test has completed results in this month."}
-            </div>
-          </Card>
         </>
       )}
     </div>
