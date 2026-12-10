@@ -124,6 +124,21 @@ def apply(db, records, institutions):
     groups = {}
     for doc, old, canonical in institutions:
         groups.setdefault(canonical, []).append(doc)
+    # A known hospital may appear in existing patient records even when there
+    # is no Institution Master row yet. Ensure it has one canonical suggestion.
+    record_targets = {new for _, _, new in records if new in CANONICAL_NAMES}
+    for canonical in sorted(record_targets - set(groups)):
+        existing = db.institutions.find_one({"value_lower": canonical.casefold()})
+        if existing is None:
+            db.institutions.update_one(
+                {"value_lower": canonical.casefold()},
+                {"$setOnInsert": {
+                    "value": canonical,
+                    "value_lower": canonical.casefold(),
+                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                }},
+                upsert=True,
+            )
     for canonical, docs in sorted(groups.items()):
         if canonical not in CANONICAL_NAMES:
             continue
