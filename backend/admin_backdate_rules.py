@@ -22,6 +22,45 @@ def validate_admin_backdate_override(registration_date: str, enabled: bool, reas
         raise AdminBackdateError("Enter a reason between 10 and 1000 characters for the administrator override")
     return cleaned
 
+
+def preserves_registration_identity(
+    existing, proposed_date: str, proposed_samples: list, proposed_dataset=None
+) -> bool:
+    """Do not revalidate lab-number order for edits unrelated to registration.
+
+    Recheck whenever the date, record dataset, sample count, sample IDs,
+    sample datasets, sample types, or allocated lab numbers change.
+    Results, interpretations, test remarks, and result dates may change.
+    """
+    if str(proposed_date or "") != str(existing.get("date") or ""):
+        return False
+    if proposed_dataset is not None:
+        old_dataset = str(existing.get("dataset") or "").strip().casefold()
+        new_dataset = str(proposed_dataset or "").strip().casefold()
+        if old_dataset != new_dataset:
+            return False
+
+    previous = existing.get("samples") or []
+    if not previous or len(previous) != len(proposed_samples or []):
+        return False
+    old_by_id = {str(sample.get("id") or ""): sample for sample in previous}
+    if "" in old_by_id or len(old_by_id) != len(previous):
+        return False
+
+    seen = set()
+    for sample in proposed_samples:
+        sid = str(sample.get("id") or "")
+        prior = old_by_id.get(sid)
+        if not sid or sid in seen or prior is None:
+            return False
+        seen.add(sid)
+        for field in ("dataset", "lab_number", "sample_type"):
+            if str(prior.get(field) or "").strip().casefold() != str(
+                sample.get(field) or ""
+            ).strip().casefold():
+                return False
+    return True
+
 def preserves_authorized_backdated_registration(existing, proposed_date: str, proposed_samples: list) -> bool:
     """Allow result entry only when the originally approved registration stays intact.
 
