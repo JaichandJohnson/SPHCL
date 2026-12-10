@@ -332,5 +332,33 @@ class SMOReportTests(unittest.TestCase):
         self.assertEqual(typhoid["total"], 5)
 
 
+
+    def test_typhoid_sat_and_thycaud_aliases_are_separate_and_combined(self):
+        sources = [
+            ("SAT", "Positive"),
+            ("SAT Hospital", "Negative"),
+            ("S.A.T. Hospital", "Negative"),
+            ("W&C Thycaud", "Negative"),
+            ("Women & Children Hospital, Thycaud", "Positive"),
+        ]
+        records = [
+            {"id": str(index), "requesting_institution": hospital,
+             "samples": [{"id": f"s{index}", "dataset": "typhoid_surveillance",
+                          "tests": [{"test": "Blood Culture", "result1": outcome,
+                                     "result_date": "2026-11-10"}]}]}
+            for index, (hospital, outcome) in enumerate(sources)
+        ]
+        report = aggregate("2026-11", records)
+        section = next(s for s in report["sections"] if s["id"] == "typhoid")
+        by_name = {row["name"]: row for row in section["rows"]}
+        self.assertEqual(set(by_name), {
+            "SAT Hospital", "Women and Children Hospital, Thycaud",
+        })
+        self.assertEqual((by_name["SAT Hospital"]["completed"],
+                          by_name["SAT Hospital"]["positive"]), (3, 1))
+        self.assertEqual((by_name["Women and Children Hospital, Thycaud"]["completed"],
+                          by_name["Women and Children Hospital, Thycaud"]["positive"]), (2, 1))
+        self.assertEqual(section["total"], 5)
+
 if __name__=="__main__":
     unittest.main()
