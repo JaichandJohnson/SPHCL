@@ -4,6 +4,7 @@ The published conference counts are recalculated from each test's saved
 result_date, never from its patient registration date.
 """
 from collections import Counter, defaultdict
+from institution_names import canonical_institution
 from datetime import date, timedelta
 import re
 
@@ -83,14 +84,6 @@ DISTRICT_ALIASES = {
     "pathananamthitta": "Pathanamthitta", "kozhikkode": "Kozhikode",
     "kasargod": "Kasaragod",
 }
-# Confirmed Typhoid Surveillance institution-name variants.
-# This normalizes reporting only; original LIMS entries remain unchanged.
-HOSPITAL_ALIASES = {
-    "dmh peroorkada": "District Hospital Peroorkada",
-    "dmh peroorkkada": "District Hospital Peroorkada",
-    "district hospital peroorkada": "District Hospital Peroorkada",
-    "district hospital peroorkkada": "District Hospital Peroorkada",
-}
 SECTIONS = [
     {"id": "pcr1", "title": "PCR Laboratory (1)", "kind": "test", "rows": PCR_1},
     {"id": "pcr2", "title": "PCR Laboratory (2)", "kind": "test", "rows": PCR_2},
@@ -152,7 +145,7 @@ def clean_group(value, district=True):
         return "Not specified"
     if district:
         return DISTRICT_ALIASES.get(value.casefold(), value.title())
-    return HOSPITAL_ALIASES.get(norm(value), value)
+    return canonical_institution(value)
 
 
 def panel_completions(sample, start, end):
