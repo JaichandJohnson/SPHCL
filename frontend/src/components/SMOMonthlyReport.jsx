@@ -57,9 +57,10 @@ export default function SMOMonthlyReport() {
       <Card className="space-y-3 p-4">
         <h2 className="text-lg font-semibold">SMO Monthly Conference Report</h2>
         <p className="text-sm text-slate-600">
-          Counts use completed tests with a recorded result date in the selected month.
-          Surveillance tables also count completed tests, with positive tests shown separately. Reports use
-          current LIMS results and can change after corrections.
+          PCR/VPD tables count completed assays and panels using recorded result dates.
+          Rabies, Pertussis and Measles–Rubella surveillance count unique patient records
+          with completed results and unique positive patients. Other surveillance tables
+          count completed tests. Figures can change after corrections.
         </p>
         <div className="flex flex-wrap items-end gap-3">
           <label className="space-y-1 text-sm font-medium">
@@ -103,11 +104,11 @@ export default function SMOMonthlyReport() {
                   <thead className="bg-slate-100 text-left">
                     <tr>
                       <th className="p-2">{section.kind === "hospital" ? "Hospital" : section.kind === "test" ? "Test" : "District"}</th>
-                      <th className="p-2">{"Tests completed"}</th>
+                      <th className="p-2">{["pertussis", "rabies", "mr"].includes(section.id) ? "Patients tested" : "Tests completed"}</th>
                       {section.id === "mr" ? (
-                        <><th className="p-2">Measles positive</th><th className="p-2">Rubella positive</th></>
+                        <><th className="p-2">Positive patients</th><th className="p-2">Measles-positive patients</th><th className="p-2">Rubella-positive patients</th></>
                       ) : (
-                        <><th className="p-2">Positive</th><th className="p-2">Remarks</th></>
+                        <><th className="p-2">{["pertussis", "rabies"].includes(section.id) ? "Positive patients" : "Positive"}</th><th className="p-2">Remarks</th></>
                       )}
                     </tr>
                   </thead>
@@ -119,7 +120,7 @@ export default function SMOMonthlyReport() {
                           <td className="p-2">{row.name}</td>
                           <td className="p-2">{row.completed}</td>
                           {section.id === "mr" ? (
-                            <><td className="p-2">{row.measles}</td><td className="p-2">{row.rubella}</td></>
+                            <><td className="p-2">{row.positive}</td><td className="p-2">{row.measles}</td><td className="p-2">{row.rubella}</td></>
                           ) : (
                             <>
                               <td className="p-2">{row.positive}</td>
@@ -139,7 +140,7 @@ export default function SMOMonthlyReport() {
                       <tr className="border-t bg-slate-50 font-semibold">
                         <td className="p-2">Total</td><td className="p-2">{section.total}</td>
                         {section.id === "mr" ? (
-                          <><td className="p-2">{section.measles}</td><td className="p-2">{section.rubella}</td></>
+                          <><td className="p-2">{section.positives}</td><td className="p-2">{section.measles}</td><td className="p-2">{section.rubella}</td></>
                         ) : <><td className="p-2">{section.positives}</td><td className="p-2" /></>}
                       </tr>
                     )}
