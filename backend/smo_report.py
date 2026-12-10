@@ -75,7 +75,6 @@ POSITIVE = {"positive", "detected", "reactive", "present", "isolated"}
 EXCLUDE = {"", "pending", "not tested", "not done", "not performed", "cancelled", "canceled"}
 DATASETS = {"pertussis", "diphtheria", "typhoid_surveillance", "mr_surveillance", "rabies", "fla"}
 PATIENT_SURVEILLANCE = {"pertussis", "mr_surveillance", "rabies"}
-NVHCP_TESTS = {"Hepatitis B Virus quantitation", "Hepatitis C Virus quantitation"}
 # Invalid report-template label, not a synonym for HBsAg or Anti HBs titre.
 INVALID_TEST_NAMES = {"ahbs"}
 DISTRICT_ALIASES = {
@@ -148,13 +147,24 @@ def clean_group(value, district=True):
 
 
 def panel_completions(sample, start, end):
-    """Return events for complete panels; completion date is latest component date."""
+    """One event per fully completed assigned panel, including positive targets.
+
+    The panel is attributed to the month of its last component result. A
+    positive component from an earlier month is still included in its remarks.
+    """
     tests = sample.get("tests") or []
     events = []
+    seen_panels = set()
     for panel in sample.get("assigned_panels") or []:
-        names = [norm(n) for n in panel.get("tests") or [] if norm(n)]
+        names = list(dict.fromkeys(norm(n) for n in panel.get("tests") or [] if norm(n)))
         if not names:
             continue
+        panel_key = str(panel.get("panel_id") or "").strip() or (
+            norm(panel.get("panel_name")), tuple(names)
+        )
+        if panel_key in seen_panels:
+            continue
+        seen_panels.add(panel_key)
         parts = []
         for name in names:
             matches = [t for t in tests if norm(t.get("test")) == name]
@@ -165,11 +175,19 @@ def panel_completions(sample, start, end):
         if not parts or any(bucket(t) == "excluded" or not t.get("result_date") for t in parts):
             continue
         done_at = max(str(t["result_date"])[:10] for t in parts)
-        if start <= done_at < end:
-            events.append({"test": panel.get("panel_name"), "result1": "Positive" if any(bucket(t) == "positive" for t in parts) else "Negative",
-                           "result2": "", "result_date": done_at})
+        if not start <= done_at < end:
+            continue
+        positives = [
+            str(t.get("test") or "").strip()
+            for t in parts if bucket(t) == "positive"
+        ]
+        events.append({
+            "test": panel.get("panel_name") or "Panel",
+            "result1": "Positive" if positives else "Negative",
+            "result2": "", "result_date": done_at,
+            "_is_panel": True, "_positive_components": positives,
+        })
     return events
-
 
 def panel_component_only(test, sample):
     """A panel component is not also a standalone test unless separately assigned."""
@@ -214,7 +232,6 @@ def aggregate(month, records, catalogue=None):
         "measles_patients": set(), "rubella_patients": set(),
         "completed_tests": 0, "positive_tests": 0, "organisms": Counter(),
     }) for key in DATASETS}
-    unmatched = Counter()
     completed_tests = 0
     seen_test_ids = set()
     for record_index, record in enumerate(records):
@@ -238,38 +255,51 @@ def aggregate(month, records, catalogue=None):
                 completed_tests += 1
             if not finished:
                 continue
+            panel_events = panel_completions(sample, start, end)
+            completed_panel_labels = {norm(t["test"]) for t in panel_events}
+            standalone_events = [
+                t for t in finished
+                if not panel_component_only(t, sample)
+                and norm(t.get("test")) not in completed_panel_labels
+            ]
+            report_events = standalone_events + panel_events
+            if not report_events:
+                continue
             district = clean_group(record.get("district"))
             hospital = clean_group(record.get("requesting_institution"), False)
             if ds in surveillance:
                 group_name = hospital if ds == "typhoid_surveillance" else district
                 data = surveillance[ds][group_name]
                 data["samples"].add(key)
-                data["completed_tests"] += len(finished)
-                data["positive_tests"] += sum(bucket(t) == "positive" for t in finished)
+                data["completed_tests"] += len(report_events)
+                data["positive_tests"] += sum(bucket(t) == "positive" for t in report_events)
                 if ds in PATIENT_SURVEILLANCE:
                     data["patients"].add(patient_key)
-                    if any(bucket(t) == "positive" for t in finished):
+                    if any(bucket(t) == "positive" for t in report_events):
                         data["positive_patients"].add(patient_key)
                 if ds == "mr_surveillance":
-                    for t in finished:
-                        name = norm(t.get("test"))
-                        if bucket(t) == "positive" and "measles" in name:
-                            data["measles_patients"].add(patient_key)
-                        if bucket(t) == "positive" and "rubella" in name:
-                            data["rubella_patients"].add(patient_key)
-                for t in finished:
+                    for t in report_events:
+                        if bucket(t) != "positive":
+                            continue
+                        names = t.get("_positive_components") if t.get("_is_panel") else [t.get("test")]
+                        for name in names:
+                            if "measles" in norm(name):
+                                data["measles_patients"].add(patient_key)
+                            if "rubella" in norm(name):
+                                data["rubella_patients"].add(patient_key)
+                for t in report_events:
                     if bucket(t) != "positive":
+                        continue
+                    if t.get("_is_panel"):
+                        # Report every positive assay in a panel, once per panel.
+                        data["organisms"].update(t.get("_positive_components") or [])
                         continue
                     organism = str(t.get("result2") or "").strip()
                     if not organism or norm(organism) in POSITIVE or norm(organism) in {"negative", "not detected"}:
                         organism = str(t.get("test") or "").strip() if ds == "fla" else ""
                     if organism:
                         data["organisms"][organism] += 1
-            all_events = (
-                [t for t in finished if not panel_component_only(t, sample)]
-                + panel_completions(sample, start, end)
-            )
-            for t in all_events:
+            for t in report_events:
                 name = str(t.get("test") or "").strip()
                 if not name or norm(name) in INVALID_TEST_NAMES:
                     continue
@@ -284,14 +314,16 @@ def aggregate(month, records, catalogue=None):
                 if label not in allowed:
                     extra_names[ds].add(label)
                 row["completed"] += 1
-                if label in NVHCP_TESTS and sample.get("nvhcp_program"):
-                    row.setdefault("_nvhcp_patients", set()).add(patient_key)
                 if bucket(t) == "positive":
                     row["positive"] += 1
-                    extra = str(t.get("result2") or "").strip()
-                    if extra and norm(extra) not in POSITIVE:
-                        current = row.setdefault("_details", Counter())
-                        current[extra] += 1
+                    if t.get("_is_panel"):
+                        row.setdefault("_panel_positive_details", Counter()).update(
+                            t.get("_positive_components") or []
+                        )
+                    elif ds == "routine":
+                        extra = str(t.get("result2") or "").strip()
+                        if extra and norm(extra) not in POSITIVE:
+                            row.setdefault("_details", Counter())[extra] += 1
     sections = []
     for definition in SECTIONS:
         sid = definition["id"]
@@ -305,11 +337,17 @@ def aggregate(month, records, catalogue=None):
                 names.extend(sorted(extra_names[ds], key=str.casefold))
             for label in names:
                 entry = counts[(ds, label)]
-                detail = entry.get("_details", Counter())
-                remarks = "; ".join(f"{name} ({qty})" for name, qty in detail.most_common(4))
-                if label in NVHCP_TESTS:
-                    nvhcp = len(entry.get("_nvhcp_patients", set()))
-                    remarks = f"NVHCP patients: {nvhcp}" + (f"; {remarks}" if remarks else "")
+                panel_detail = entry.get("_panel_positive_details", Counter())
+                remarks = "; ".join(
+                    f"{name} ({qty})" for name, qty in panel_detail.most_common()
+                )
+                if not panel_detail and ds == "routine" and label not in {
+                    "Hepatitis B Virus quantitation", "Hepatitis C Virus quantitation"
+                }:
+                    detail = entry.get("_details", Counter())
+                    remarks = "; ".join(
+                        f"{name} ({qty})" for name, qty in detail.most_common(4)
+                    )
                 rows.append({"name": label, "completed": entry["completed"],
                              "positive": entry["positive"], "remarks": remarks})
             sections.append({**definition, "rows": rows, "total": sum(x["completed"] for x in rows),
@@ -339,26 +377,14 @@ def aggregate(month, records, catalogue=None):
             "completion_basis": "Saved test result date; Not Tested, pending and undated tests excluded",
             "total_completed_tests": completed_tests,
             "sections": sections,
-            "unmapped_completed_tests": [
-                {"dataset": ds, "test": test, "count": count}
-                for (ds, test), count in sorted(unmatched.items(), key=lambda item: (-item[1], item[0]))[:150]
-            ],
-            "zero_activity_tests": [
-                {"dataset": ds, "test": label}
-                for (ds, label), entry in sorted(counts.items())
-                if entry["completed"] == 0
-            ],
-            "catalogue_test_counts": {
-                "routine": len([key for key in counts if key[0] == "routine"]),
-                "special_serology": len([key for key in counts if key[0] == "special_serology"]),
-            },
             "notes": [
-                "PCR/VPD tables count completed test or complete panel occurrences, not registrations.",
-                "Rabies, Pertussis and MR surveillance count distinct patient records with completed results in the month; their positives count distinct positive patients. Other surveillance sections count completed tests.",
+                "PCR/VPD tables count completed standalone tests or complete panel occurrences, not duplicate panel components.",
+                "Rabies, Pertussis and MR surveillance count distinct patients with reportable completed assays or panels; other surveillance sections count completed standalone tests and panels.",
                 "A panel is counted only when every configured component has a performed result; its completion month is the latest component result date.",
                 "Results are live data, not a locked historical snapshot. Subsequent corrections can change monthly figures.",
                 "All configured Routine tests are listed under PCR and all Special Serology tests under VPD, even when not performed this month.",
-                "Panel-only component tests are excluded from standalone PCR/VPD rows; separately mapped or manually added tests remain counted.",
-                "HBV/HCV quantitation remarks show distinct NVHCP-marked patients with completed results.",
+                "All assigned panels (including FLA and surveillance) count as one complete panel instead of counting panel-only components separately.",
+                "Remarks list positive component tests and their counts for each completed panel.",
+                "Standalone Special Serology and HBV/HCV quantitation remarks are blank.",
                 "Review test names, panel versus component counts, and clinical remarks before submitting the conference report.",
             ]}
