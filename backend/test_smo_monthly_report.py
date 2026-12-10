@@ -31,7 +31,7 @@ class SMOReportTests(unittest.TestCase):
         self.assertEqual(by_name["Cytomegalovirus"]["completed"],0)
         self.assertEqual(by_name["Mumps Virus"]["completed"],0)
 
-    def test_surveillance_uses_completed_tests_and_positive_subtype(self):
+    def test_surveillance_patient_counts_and_other_test_counts(self):
         records=[{"id":"mr1","date":"2026-07-20","district":"Thiruvananthapuram",
                   "samples":[{"id":"a","dataset":"mr_surveillance","tests":[
                      {"id":"x","test":"Measles IgM","result1":"Positive","result_date":"2026-08-05"},
@@ -44,7 +44,7 @@ class SMOReportTests(unittest.TestCase):
                   ]}]}]
         result=aggregate("2026-08",records)
         mr=next(x for x in result["sections"] if x["id"]=="mr")["rows"][0]
-        self.assertEqual((mr["completed"],mr["measles"],mr["rubella"],mr["samples"]),(2,1,0,1))
+        self.assertEqual((mr["completed"],mr["positive"],mr["measles"],mr["rubella"],mr["samples"]),(1,1,1,0,1))
         fla=next(x for x in result["sections"] if x["id"]=="fla")["rows"][0]
         self.assertEqual((fla["completed"],fla["positive"],fla["samples"]),(2,1,1))
         self.assertIn("Acanthamoeba",fla["remarks"])
@@ -60,6 +60,8 @@ class SMOReportTests(unittest.TestCase):
         pcr=next(s for s in report["sections"] if s["id"]=="pcr2")
         row=next(r for r in pcr["rows"] if r["name"]=="Viral encephalitis Panel")
         self.assertEqual((row["completed"],row["positive"]),(1,1))
+        self.assertEqual(next(r for r in pcr["rows"] if r["name"]=="Epstein Barr Virus")["completed"],0)
+        self.assertEqual(next(r for r in pcr["rows"] if r["name"]=="Herpes Simplex Virus")["completed"],0)
         sample["tests"][1]["result1"]=""
         report2=aggregate("2026-08",[{"id":"r1","date":"2026-07-30","samples":[sample]}])
         pcr2=next(s for s in report2["sections"] if s["id"]=="pcr2")
@@ -138,6 +140,82 @@ class SMOReportTests(unittest.TestCase):
         ]}
         data=aggregate("2026-08",[{"id":"r1","samples":[sample]}])
         self.assertEqual(data["total_completed_tests"],1)
+
+
+    def test_nvhcp_remarks_count_distinct_patients_for_each_viral_load(self):
+        records=[
+            {"id":"p1","samples":[
+                {"id":"a","dataset":"routine","nvhcp_program":True,"tests":[
+                    {"test":"HBV DNA","result1":"Positive","result_date":"2026-11-04"},
+                    {"test":"HCV RNA","result1":"Negative","result_date":"2026-11-04"}]},
+                {"id":"b","dataset":"routine","nvhcp_program":True,"tests":[
+                    {"test":"HBV DNA","result1":"Negative","result_date":"2026-11-05"}]}]},
+            {"id":"p2","samples":[{"id":"c","dataset":"routine","nvhcp_program":False,"tests":[
+                {"test":"HBV DNA","result1":"Negative","result_date":"2026-11-06"}]}]},
+            {"id":"p3","samples":[{"id":"d","dataset":"routine","nvhcp_program":True,"tests":[
+                {"test":"HCV RNA","result1":"Not Tested","result_date":"2026-11-06"}]}]},
+        ]
+        pcr={r["name"]:r for r in aggregate("2026-11",records)["sections"][0]["rows"]}
+        self.assertEqual(pcr["Hepatitis B Virus quantitation"]["completed"],3)
+        self.assertEqual(pcr["Hepatitis B Virus quantitation"]["remarks"],"NVHCP patients: 1")
+        self.assertEqual(pcr["Hepatitis C Virus quantitation"]["completed"],1)
+        self.assertEqual(pcr["Hepatitis C Virus quantitation"]["remarks"],"NVHCP patients: 1")
+
+    def test_panel_component_with_standalone_source_remains_counted(self):
+        sample={"id":"s","dataset":"routine",
+                "assigned_panels":[{"panel_id":"p","panel_name":"Viral encephalitis Panel",
+                                    "tests":["EBV PCR","HSV PCR"]}],
+                "tests":[
+                    {"test":"EBV PCR","result1":"Positive","result_date":"2026-11-04",
+                     "sources":[{"type":"manual"},{"type":"panel","id":"p"}]},
+                    {"test":"HSV PCR","result1":"Negative","result_date":"2026-11-04",
+                     "sources":[{"type":"panel","id":"p"}]}]}
+        pcr={r["name"]:r for section in aggregate("2026-11",[{"id":"r","samples":[sample]}])["sections"]
+             if section["id"].startswith("pcr") for r in section["rows"]}
+        self.assertEqual(pcr["Viral encephalitis Panel"]["completed"],1)
+        self.assertEqual(pcr["Epstein Barr Virus"]["completed"],1)
+        self.assertEqual(pcr["Herpes Simplex Virus"]["completed"],0)
+
+    def test_surveillance_uses_patients_not_test_totals(self):
+        records=[
+            {"id":"p1","district":"Kollam","samples":[
+                {"id":"s1","dataset":"rabies","tests":[
+                    {"test":"Rabies DFA","result1":"Positive","result_date":"2026-11-02"},
+                    {"test":"Rabies PCR","result1":"Positive","result_date":"2026-11-03"}]},
+                {"id":"s2","dataset":"rabies","tests":[
+                    {"test":"Rabies Antibody","result1":"Negative","result_date":"2026-11-04"}]}]},
+            {"id":"p2","district":"Kollam","samples":[{"id":"s3","dataset":"rabies","tests":[
+                {"test":"Rabies PCR","result1":"Negative","result_date":"2026-11-04"}]}]},
+            {"id":"p3","district":"Kollam","samples":[{"id":"s4","dataset":"pertussis","tests":[
+                {"test":"Pertussis PCR","result1":"Positive","result_date":"2026-11-04"},
+                {"test":"Pertussis culture","result1":"Positive","result_date":"2026-11-04"}]}]},
+            {"id":"p4","district":"Kollam","samples":[{"id":"s5","dataset":"mr_surveillance","tests":[
+                {"test":"Measles IgM","result1":"Positive","result_date":"2026-11-05"},
+                {"test":"Measles RT-PCR","result1":"Positive","result_date":"2026-11-05"},
+                {"test":"Rubella IgM","result1":"Positive","result_date":"2026-11-05"}]}]},
+            {"id":"p5","district":"Kollam","samples":[{"id":"s6","dataset":"mr_surveillance","tests":[
+                {"test":"Rubella IgM","result1":"Negative","result_date":"2026-11-06"}]}]},
+        ]
+        by_id={section["id"]:section for section in aggregate("2026-11",records)["sections"]}
+        rabies=by_id["rabies"]["rows"][0]
+        self.assertEqual((rabies["completed"],rabies["positive"],rabies["samples"]),(2,1,3))
+        pertussis=by_id["pertussis"]["rows"][0]
+        self.assertEqual((pertussis["completed"],pertussis["positive"]),(1,1))
+        mr=by_id["mr"]["rows"][0]
+        self.assertEqual((mr["completed"],mr["positive"],mr["measles"],mr["rubella"]),(2,1,1,1))
+        self.assertEqual(by_id["mr"]["positives"],1)
+
+    def test_ahbs_invalid_label_excluded_without_hiding_valid_tests(self):
+        records=[{"id":"r","samples":[{"id":"s","dataset":"special_serology","tests":[
+            {"test":"AHBs","result1":"Positive","result_date":"2026-11-04"},
+            {"test":"Anti HBs titre","result1":"Positive","result_date":"2026-11-04"},
+            {"test":"HBsAg","result1":"Negative","result_date":"2026-11-04"}]}]}]
+        report=aggregate("2026-11",records,{"special_serology":["AHBs","Anti HBs titre","HBsAg"]})
+        vpd=[row for section in report["sections"] if section["id"].startswith("vpd")
+             for row in section["rows"]]
+        self.assertNotIn("AHBs",{row["name"] for row in vpd})
+        self.assertEqual(next(row for row in vpd if row["name"]=="Anti HBs titre")["completed"],1)
+        self.assertEqual(next(row for row in vpd if row["name"]=="HBsAg")["completed"],1)
 
 
 if __name__=="__main__":
