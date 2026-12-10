@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field, ConfigDict
 from typing import List, Optional, Dict, Any
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
-from admin_backdate_rules import AdminBackdateError, validate_admin_backdate_override, preserves_authorized_backdated_registration
+from admin_backdate_rules import AdminBackdateError, validate_admin_backdate_override, preserves_authorized_backdated_registration, preserves_registration_identity
 from backup_service import register_backup, perform_backup
 from sample_removal_rules import SampleRemovalError, plan_registered_sample_removal
 from smo_report import aggregate as aggregate_smo, month_bounds as smo_month_bounds
@@ -2790,13 +2790,20 @@ async def update_record(rid: str, payload: LabRecordUpdate, user=Depends(get_cur
 
     final_samples = update.get("samples", existing.get("samples") or [])
     _validate_result_dates(update.get("date", existing.get("date")), final_samples, update.get("result_date", existing.get("result_date")))
-    # Historical-date overrides are granted at registration, not on result entry.
-    # Editing results must not fail the sequence check that was explicitly
-    # overridden. Re-check the order if the date or specimen identity changes.
-    if not preserves_authorized_backdated_registration(
-        existing, update.get("date", existing.get("date")), final_samples
-    ):
-        await _check_lab_date_order(update.get("date", existing.get("date")), final_samples, exclude_id=rid)
+    # Sequence chronology is a registration rule, not a result-entry rule.
+    # An approved backdated registration can make neighboring existing numbers
+    # appear out of order. Do not reject edits to untouched registrations.
+    # Re-check chronology when the date, dataset, or specimen identity changes.
+    proposed_date = update.get("date", existing.get("date"))
+    registration_unchanged = preserves_registration_identity(
+        existing, proposed_date, final_samples,
+        proposed_dataset=update.get("dataset", existing.get("dataset")),
+    )
+    authorized_backdate_unchanged = preserves_authorized_backdated_registration(
+        existing, proposed_date, final_samples
+    )
+    if not (registration_unchanged or authorized_backdate_unchanged):
+        await _check_lab_date_order(proposed_date, final_samples, exclude_id=rid)
 
     if not existing.get("patient_id"):
         update["patient_id"] = await generate_patient_id()
