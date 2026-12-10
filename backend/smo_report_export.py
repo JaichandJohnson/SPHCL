@@ -166,11 +166,6 @@ def build_xlsx(report):
         ws.set_column(1,2,20)
         ws.set_column(3,3,45)
         ws.autofilter(4,0,max(5,4+len(table_data(section))),len(cols)-1)
-    ws=wb.add_worksheet("Unmapped Tests")
-    ws.write_row(0,0,["Dataset","Unmapped test name","Completed count"],h)
-    for i,row in enumerate(report["unmapped_completed_tests"],1):
-        ws.write_row(i,0,[row["dataset"],row["test"],row["count"]])
-    ws.set_column(0,1,45);ws.set_column(2,2,20);ws.freeze_panes(1,0)
     ws=wb.add_worksheet("Definitions")
     for i,note in enumerate([report["completion_basis"]]+report["notes"]):
         ws.write(i,0,note)
