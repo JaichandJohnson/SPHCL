@@ -67,3 +67,14 @@ def canonical_institution(value):
 
 def is_known_institution(value):
     return institution_key(value) in _ALIAS_INDEX
+
+
+def matching_canonical_institutions(query):
+    """Suggest canonical names when user types either a name or its alias."""
+    needle = institution_key(query)
+    if not needle:
+        return list(CANONICAL_NAMES)
+    return [
+        canonical for canonical, aliases in INSTITUTION_ALIASES.items()
+        if any(needle in institution_key(alias) for alias in (canonical, *aliases))
+    ]
