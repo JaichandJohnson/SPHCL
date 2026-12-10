@@ -20,7 +20,7 @@ from typing import List, Optional, Dict, Any
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 from admin_backdate_rules import AdminBackdateError, validate_admin_backdate_override, preserves_authorized_backdated_registration, preserves_registration_identity
-from institution_names import canonical_institution, institution_key, CANONICAL_NAMES
+from institution_names import canonical_institution, institution_key, CANONICAL_NAMES, matching_canonical_institutions
 from backup_service import register_backup, perform_backup
 from sample_removal_rules import SampleRemovalError, plan_registered_sample_removal
 from smo_report import aggregate as aggregate_smo, month_bounds as smo_month_bounds
@@ -1917,16 +1917,11 @@ async def list_institutions(search: Optional[str] = None, user=Depends(get_curre
     candidates.extend(CANONICAL_NAMES)
     if search:
         needle = institution_key(search)
-        matching = [
-            name for name in candidates
-            if needle in institution_key(name)
+        candidates = [
+            name for name in candidates if needle in institution_key(name)
         ]
-        # A user typing an old alias should be offered its canonical equivalent.
-        matching.extend(
-            canonical_institution(name) for name in candidates
-            if needle in institution_key(name)
-        )
-        candidates = matching
+        # Old aliases must still suggest the canonical name after master cleanup.
+        candidates.extend(matching_canonical_institutions(search))
     return sorted(
         set(canonical_institution(value) for value in candidates if value),
         key=str.casefold,
