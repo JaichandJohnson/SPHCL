@@ -75,6 +75,7 @@ POSITIVE = {"positive", "detected", "reactive", "present", "isolated"}
 EXCLUDE = {"", "pending", "not tested", "not done", "not performed", "cancelled", "canceled"}
 DATASETS = {"pertussis", "diphtheria", "typhoid_surveillance", "mr_surveillance", "rabies", "fla"}
 PATIENT_SURVEILLANCE = {"pertussis", "mr_surveillance", "rabies"}
+NVHCP_QUANTITATION_TESTS = {"Hepatitis B Virus quantitation", "Hepatitis C Virus quantitation"}
 # Invalid report-template label, not a synonym for HBsAg or Anti HBs titre.
 INVALID_TEST_NAMES = {"ahbs"}
 DISTRICT_ALIASES = {
@@ -314,6 +315,9 @@ def aggregate(month, records, catalogue=None):
                 if label not in allowed:
                     extra_names[ds].add(label)
                 row["completed"] += 1
+                if label in NVHCP_QUANTITATION_TESTS and sample.get("nvhcp_program") and not t.get("_is_panel"):
+                    # Count the patient once per assay, even if repeated across samples.
+                    row.setdefault("_nvhcp_patients", set()).add(patient_key)
                 if bucket(t) == "positive":
                     row["positive"] += 1
                     if t.get("_is_panel"):
@@ -341,9 +345,9 @@ def aggregate(month, records, catalogue=None):
                 remarks = "; ".join(
                     f"{name} ({qty})" for name, qty in panel_detail.most_common()
                 )
-                if not panel_detail and ds == "routine" and label not in {
-                    "Hepatitis B Virus quantitation", "Hepatitis C Virus quantitation"
-                }:
+                if label in NVHCP_QUANTITATION_TESTS:
+                    remarks = f"NVHCP patients: {len(entry.get('_nvhcp_patients', set()))}"
+                elif not panel_detail and ds == "routine":
                     detail = entry.get("_details", Counter())
                     remarks = "; ".join(
                         f"{name} ({qty})" for name, qty in detail.most_common(4)
@@ -385,6 +389,6 @@ def aggregate(month, records, catalogue=None):
                 "All configured Routine tests are listed under PCR and all Special Serology tests under VPD, even when not performed this month.",
                 "All assigned panels (including FLA and surveillance) count as one complete panel instead of counting panel-only components separately.",
                 "Remarks list positive component tests and their counts for each completed panel.",
-                "Standalone Special Serology and HBV/HCV quantitation remarks are blank.",
+                "Standalone Special Serology remarks are blank; HBV/HCV quantitation remarks show distinct NVHCP patients only.",
                 "Review test names, panel versus component counts, and clinical remarks before submitting the conference report.",
             ]}
