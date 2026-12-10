@@ -21,14 +21,17 @@ INK=RGBColor(38,55,74)
 
 def table_columns(section):
     if section["id"] == "mr":
-        return [("District", "name"), ("Tests completed", "completed"),
-                ("Measles positives", "measles"), ("Rubella positives", "rubella")]
+        return [("District", "name"), ("Patients tested", "completed"),
+                ("Positive patients", "positive"), ("Measles-positive patients", "measles"),
+                ("Rubella-positive patients", "rubella")]
     if section["kind"] == "test":
         return [("Test", "name"), ("Tests completed", "completed"),
                 ("Positives", "positive"), ("Remarks", "remarks")]
+    patient_section = section["id"] in {"pertussis", "rabies"}
     return [("Hospital" if section["kind"] == "hospital" else "District", "name"),
-            ("Tests completed", "completed"),
-            ("Positive tests", "positive"), ("Remarks", "remarks")]
+            ("Patients tested" if patient_section else "Tests completed", "completed"),
+            ("Positive patients" if patient_section else "Positive tests", "positive"),
+            ("Remarks", "remarks")]
 
 
 def table_data(section):
@@ -113,8 +116,8 @@ def build_pptx(report):
             table_shape=slide.shapes.add_table(rows,len(columns),
                 Inches(0.57),Inches(1.58),Inches(12.2),Inches(max(0.5,row_height*rows)))
             table=table_shape.table
-            widths=([5.4,1.8,1.55,3.45] if len(columns)==4
-                    else [5.7,2.15,2.15,2.20])
+            widths=([4.2,2.0,2.0,2.0,2.0] if len(columns)==5
+                    else [5.4,1.8,1.55,3.45])
             for ci,w in enumerate(widths):
                 table.columns[ci].width=Inches(w)
             for ci,(heading,key) in enumerate(columns):
@@ -129,7 +132,7 @@ def build_pptx(report):
                     _set_text(cell,row.get(key,""),10,
                               ri==len(chunk) and row.get("name")=="Total",INK)
             _text_box(slide,0.58,6.90,11.5,0.30,
-                      "Completed tests  •  Data are live; verify assay catalogue and remarks",9,False,INK)
+                      "Results by date  •  Data are live; verify assay catalogue and remarks",9,False,INK)
             _text_box(slide,12.2,6.90,0.5,0.25,str(slide_number),9,False,INK)
     closing=ppt.slides.add_slide(ppt.slide_layouts[6])
     closing.background.fill.solid()
