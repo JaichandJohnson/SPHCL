@@ -298,5 +298,39 @@ class SMOReportTests(unittest.TestCase):
              for r in sec["rows"]}
         self.assertEqual(vpd["Anti HBs titre"]["remarks"],"")
 
+
+    def test_typhoid_hospital_name_variants_merge_in_smo_report(self):
+        records = [
+            {"id": "ty1", "requesting_institution": "DMH Peroorkada",
+             "samples": [{"id": "s1", "dataset": "typhoid_surveillance",
+                          "tests": [{"test": "Blood Culture", "result1": "Negative",
+                                     "result_date": "2026-11-04"}]}]},
+            {"id": "ty2", "requesting_institution": "District Hospital Peroorkada",
+             "samples": [{"id": "s2", "dataset": "typhoid_surveillance",
+                          "tests": [{"test": "Blood Culture", "result1": "Positive",
+                                     "result_date": "2026-11-06"}]}]},
+            {"id": "ty3", "requesting_institution": "DMH Peroorkkada ",
+             "samples": [{"id": "s3", "dataset": "typhoid_surveillance",
+                          "tests": [{"test": "Blood Culture", "result1": "Negative",
+                                     "result_date": "2026-11-07"}]}]},
+            {"id": "ty4", "requesting_institution": "District Hospital Peroorkkada",
+             "samples": [{"id": "s4", "dataset": "typhoid_surveillance",
+                          "tests": [{"test": "Blood Culture", "result1": "Negative",
+                                     "result_date": "2026-11-08"}]}]},
+            {"id": "ty5", "requesting_institution": "SAT Hospital",
+             "samples": [{"id": "s5", "dataset": "typhoid_surveillance",
+                          "tests": [{"test": "Blood Culture", "result1": "Negative",
+                                     "result_date": "2026-11-08"}]}]},
+        ]
+        report = aggregate("2026-11", records)
+        typhoid = next(section for section in report["sections"] if section["id"] == "typhoid")
+        by_hospital = {row["name"]: row for row in typhoid["rows"]}
+        self.assertEqual(set(by_hospital), {"District Hospital Peroorkada", "SAT Hospital"})
+        self.assertEqual(by_hospital["District Hospital Peroorkada"]["completed"], 4)
+        self.assertEqual(by_hospital["District Hospital Peroorkada"]["positive"], 1)
+        self.assertEqual(by_hospital["SAT Hospital"]["completed"], 1)
+        self.assertEqual(typhoid["total"], 5)
+
+
 if __name__=="__main__":
     unittest.main()
