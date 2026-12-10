@@ -62,6 +62,7 @@ class SMOReportTests(unittest.TestCase):
         self.assertEqual((row["completed"],row["positive"]),(1,1))
         self.assertEqual(next(r for r in pcr["rows"] if r["name"]=="Epstein Barr Virus")["completed"],0)
         self.assertEqual(next(r for r in pcr["rows"] if r["name"]=="Herpes Simplex Virus")["completed"],0)
+        self.assertEqual(row["remarks"],"EBV PCR (1)")
         sample["tests"][1]["result1"]=""
         report2=aggregate("2026-08",[{"id":"r1","date":"2026-07-30","samples":[sample]}])
         pcr2=next(s for s in report2["sections"] if s["id"]=="pcr2")
@@ -72,7 +73,8 @@ class SMOReportTests(unittest.TestCase):
             {"id":"s1","dataset":"routine","tests":[
                 {"test":"Novel Assay PCR","result1":"Negative","result_date":"2026-08-08"}
             ]}]}])
-        self.assertEqual(data["unmapped_completed_tests"][0]["test"],"Novel Assay PCR")
+        self.assertEqual(next(r for section in data["sections"] if section["id"]=="pcr2"
+                              for r in section["rows"] if r["name"]=="Novel Assay PCR")["completed"],1)
 
     def test_all_november_unmapped_assays_appear_in_correct_sections(self):
         routine = [
@@ -114,11 +116,8 @@ class SMOReportTests(unittest.TestCase):
         self.assertTrue(any(r["name"] == "Anti HBs titre" for r in vpd))
         self.assertEqual(next(r for r in vpd if r["name"] == "Anti HBc Total")["completed"], 1)
         self.assertEqual(next(r for r in vpd if r["name"] == "Anti HBe")["completed"], 1)
-        self.assertFalse(report["unmapped_completed_tests"])
-        self.assertIn({"dataset": "routine", "test": "Unperformed PCR"},
-                      report["zero_activity_tests"])
-        self.assertIn({"dataset": "special_serology", "test": "Unperformed Serology"},
-                      report["zero_activity_tests"])
+        self.assertTrue(any(r["name"] == "Unperformed PCR" and r["completed"] == 0 for r in pcr))
+        self.assertTrue(any(r["name"] == "Unperformed Serology" and r["completed"] == 0 for r in vpd))
 
     def test_same_assay_label_stays_in_its_own_dataset(self):
         records = [{"id": "r", "samples": [
@@ -142,7 +141,7 @@ class SMOReportTests(unittest.TestCase):
         self.assertEqual(data["total_completed_tests"],1)
 
 
-    def test_nvhcp_remarks_count_distinct_patients_for_each_viral_load(self):
+    def test_nvhcp_data_does_not_appear_in_quantitation_remarks(self):
         records=[
             {"id":"p1","samples":[
                 {"id":"a","dataset":"routine","nvhcp_program":True,"tests":[
@@ -157,9 +156,9 @@ class SMOReportTests(unittest.TestCase):
         ]
         pcr={r["name"]:r for r in aggregate("2026-11",records)["sections"][0]["rows"]}
         self.assertEqual(pcr["Hepatitis B Virus quantitation"]["completed"],3)
-        self.assertEqual(pcr["Hepatitis B Virus quantitation"]["remarks"],"NVHCP patients: 1")
+        self.assertEqual(pcr["Hepatitis B Virus quantitation"]["remarks"],"")
         self.assertEqual(pcr["Hepatitis C Virus quantitation"]["completed"],1)
-        self.assertEqual(pcr["Hepatitis C Virus quantitation"]["remarks"],"NVHCP patients: 1")
+        self.assertEqual(pcr["Hepatitis C Virus quantitation"]["remarks"],"")
 
     def test_panel_component_with_standalone_source_remains_counted(self):
         sample={"id":"s","dataset":"routine",
@@ -175,6 +174,7 @@ class SMOReportTests(unittest.TestCase):
         self.assertEqual(pcr["Viral encephalitis Panel"]["completed"],1)
         self.assertEqual(pcr["Epstein Barr Virus"]["completed"],1)
         self.assertEqual(pcr["Herpes Simplex Virus"]["completed"],0)
+        self.assertEqual(pcr["Viral encephalitis Panel"]["remarks"],"EBV PCR (1)")
 
     def test_surveillance_uses_patients_not_test_totals(self):
         records=[
@@ -217,6 +217,86 @@ class SMOReportTests(unittest.TestCase):
         self.assertEqual(next(row for row in vpd if row["name"]=="Anti HBs titre")["completed"],1)
         self.assertEqual(next(row for row in vpd if row["name"]=="HBsAg")["completed"],1)
 
+
+    def test_every_assigned_panel_counts_once_and_shows_positives(self):
+        cases = [
+            ("routine", "Respiratory Viral panel", ["Influenza A PCR", "RSV PCR"], "Influenza A PCR"),
+            ("routine", "Bacterial Gastroenteritis Panel", ["Salmonella PCR", "Campylobacter PCR"], "Salmonella PCR"),
+            ("special_serology", "Arbovirus IgM Panel", ["Zika IgM", "Dengue IgM"], "Zika IgM"),
+            ("fla", "FLA PCR Panel", ["Acanthamoeba PCR", "Naegleria PCR", "Balamuthia PCR"], "Acanthamoeba PCR"),
+            ("typhoid_surveillance", "Typhoid PCR Panel", ["Typhi PCR", "Paratyphi PCR"], "Typhi PCR"),
+        ]
+        records = []
+        for index, (dataset, panel, components, positive_name) in enumerate(cases):
+            records.append({"id":f"p{index}","district":"Kollam",
+                "samples":[{"id":f"s{index}","dataset":dataset,
+                    "assigned_panels":[{"panel_id":f"panel{index}","panel_name":panel,"tests":components}],
+                    "tests":[{"id":f"{index}_{n}","test":name,
+                              "result1":"Positive" if name==positive_name else "Negative",
+                              "result_date":"2026-11-03",
+                              "sources":[{"type":"panel","id":f"panel{index}"}]}
+                             for n,name in enumerate(components)]}]})
+        result=aggregate("2026-11",records)
+        by_id={s["id"]:s for s in result["sections"]}
+        pcr={row["name"]:row for s in result["sections"] if s["id"].startswith("pcr")
+             for row in s["rows"]}
+        vpd={row["name"]:row for s in result["sections"] if s["id"].startswith("vpd")
+             for row in s["rows"]}
+        for panel, positive_name in [
+            ("Respiratory Viral panel", "Influenza A PCR"),
+            ("Bacterial Gastroenteritis Panel", "Salmonella PCR"),
+        ]:
+            self.assertEqual(pcr[panel]["completed"],1)
+            self.assertEqual(pcr[panel]["positive"],1)
+            self.assertEqual(pcr[panel]["remarks"],f"{positive_name} (1)")
+        self.assertEqual(pcr["Influenza"]["completed"],0)
+        self.assertEqual(vpd["Arbovirus IgM Panel"]["completed"],1)
+        self.assertEqual(vpd["Arbovirus IgM Panel"]["remarks"],"Zika IgM (1)")
+        self.assertEqual(vpd["Zika virus IgM ELISA"]["completed"],0)
+        self.assertEqual(by_id["fla"]["total"],1)
+        self.assertEqual(by_id["fla"]["positives"],1)
+        self.assertEqual(by_id["fla"]["rows"][0]["remarks"],"Acanthamoeba PCR (1)")
+        self.assertEqual(by_id["typhoid"]["total"],1)
+        self.assertEqual(by_id["typhoid"]["positives"],1)
+        self.assertEqual(by_id["typhoid"]["rows"][0]["remarks"],"Typhi PCR (1)")
+
+    def test_panel_remarks_combine_multiple_positive_components_without_truncation(self):
+        records=[]
+        for i in range(4):
+            records.append({"id":f"r{i}", "samples":[{"id":"s","dataset":"routine",
+                "assigned_panels":[{"panel_id":"p","panel_name":"Viral encephalitis Panel",
+                                    "tests":["HSV PCR","EBV PCR","Enterovirus PCR"]}],
+                "tests":[
+                    {"id":"a","test":"HSV PCR","result1":"Positive","result_date":"2026-11-03"},
+                    {"id":"b","test":"EBV PCR","result1":"Positive" if i<2 else "Negative",
+                     "result_date":"2026-11-03"},
+                    {"id":"c","test":"Enterovirus PCR","result1":"Negative","result_date":"2026-11-03"},
+                ]}]})
+        report=aggregate("2026-11",records)
+        rows={r["name"]:r for s in report["sections"] if s["id"]=="pcr2" for r in s["rows"]}
+        panel=rows["Viral encephalitis Panel"]
+        self.assertEqual((panel["completed"],panel["positive"]),(4,4))
+        self.assertEqual(panel["remarks"],"HSV PCR (4); EBV PCR (2)")
+        self.assertEqual(rows["Herpes Simplex Virus"]["completed"],0)
+
+    def test_partial_panel_not_counted_as_full_panel_or_components(self):
+        record={"id":"p","samples":[{"id":"s","dataset":"fla",
+           "assigned_panels":[{"panel_id":"f","panel_name":"FLA PCR Panel",
+                               "tests":["Acanthamoeba PCR","Naegleria PCR"]}],
+           "tests":[{"test":"Acanthamoeba PCR","result1":"Positive","result_date":"2026-11-01"},
+                    {"test":"Naegleria PCR","result1":"","result_date":None}]}]}
+        report=aggregate("2026-11",[record])
+        section=next(s for s in report["sections"] if s["id"]=="fla")
+        self.assertEqual(section["total"],0)
+
+    def test_serology_standalone_remarks_remain_blank(self):
+        rec={"id":"s","samples":[{"id":"sample","dataset":"special_serology",
+            "tests":[{"test":"Anti HBs titre","result1":"Positive","result2":"225",
+                      "result_date":"2026-11-02"}]}]}
+        report=aggregate("2026-11",[rec])
+        vpd={r["name"]:r for sec in report["sections"] if sec["id"].startswith("vpd")
+             for r in sec["rows"]}
+        self.assertEqual(vpd["Anti HBs titre"]["remarks"],"")
 
 if __name__=="__main__":
     unittest.main()
