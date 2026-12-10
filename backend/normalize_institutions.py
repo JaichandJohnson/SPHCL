@@ -23,7 +23,7 @@ import sys
 from dotenv import load_dotenv
 from pymongo import MongoClient
 
-from institution_names import canonical_institution, institution_key, CANONICAL_NAMES
+from institution_names import canonical_institution, institution_key, CANONICAL_NAMES, is_known_institution
 
 
 def plan(db):
@@ -36,18 +36,26 @@ def plan(db):
         {"_id": 1, "requesting_institution": 1, "updated_at": 1},
     ):
         old = doc.get("requesting_institution")
+        if not is_known_institution(old):
+            continue  # Only reviewed aliases; do not touch other institution values.
         new = canonical_institution(old)
         if old != new:
             records.append((doc, old, new))
             record_variants[(str(old), new)] += 1
+
+    # Include every recognized master entry, even the canonical one.
+    # Otherwise an existing canonical row could be accidentally duplicated
+    # or a noncanonical row with the canonical key accidentally deleted.
     for doc in db.institutions.find({}, {"_id": 1, "value": 1, "value_lower": 1}):
         old = doc.get("value")
-        new = canonical_institution(old)
-        if old != new or (
-            new in CANONICAL_NAMES and doc.get("value_lower") != new.casefold()
-        ):
-            institutions.append((doc, old, new))
-            master_variants[(str(old), new)] += 1
+        if not is_known_institution(old):
+            continue
+        canonical = canonical_institution(old)
+        institutions.append((doc, old, canonical))
+        if old != canonical or doc.get("value_lower") != canonical.casefold():
+            master_variants[(str(old), canonical)] += 1
+
+    # Count duplicate master rows even when all have a canonical value.
     return records, institutions, record_variants, master_variants
 
 
@@ -56,7 +64,10 @@ def show_plan(db, records, institutions, record_variants, master_variants):
     print("Patient records requiring institution-name update:", len(records))
     for (old, new), count in sorted(record_variants.items()):
         print(f"  {old!r} -> {new!r}: {count}")
-    print("Institution Master entries requiring cleanup:", len(institutions))
+    grouped = Counter(canonical for _, _, canonical in institutions)
+    duplicates = sum(max(0, count - 1) for count in grouped.values())
+    print("Institution Master known-alias entries reviewed:", len(institutions))
+    print("Institution Master duplicate entries:", duplicates)
     for (old, new), count in sorted(master_variants.items()):
         print(f"  {old!r} -> {new!r}: {count}")
     print("Other institution names are NOT changed.")
@@ -104,28 +115,54 @@ def apply(db, records, institutions):
         )
         changed_records += outcome.modified_count
         conflicts += outcome.matched_count != 1
-    # Institution Master stores autocomplete suggestions only. Remove duplicate
-    # alias documents once the canonical choice has been created.
-    changed_master = 0
-    affected = set(new for _, _, new in institutions if new in CANONICAL_NAMES)
-    for canonical in sorted(affected):
-        db.institutions.update_one(
-            {"value_lower": canonical.casefold()},
-            {"$setOnInsert": {
-                "value": canonical, "value_lower": canonical.casefold(),
-                "updated_at": datetime.now(timezone.utc).isoformat(),
-            }},
-            upsert=True,
-        )
-    for doc, old, new in institutions:
-        if new not in CANONICAL_NAMES or old == new:
-            # Do not remove unknown names or canonical entries.
+
+    # Institution Master is only the autocomplete list. Keep exactly one entry
+    # for each canonical hospital, favoring an existing canonical value_lower
+    # (which also avoids unique-index collisions). Never delete an entry until
+    # its canonical record has been verified.
+    master_cleaned = 0
+    groups = {}
+    for doc, old, canonical in institutions:
+        groups.setdefault(canonical, []).append(doc)
+    for canonical, docs in sorted(groups.items()):
+        if canonical not in CANONICAL_NAMES:
             continue
-        if db.institutions.delete_one({"_id": doc["_id"], "value": old}).deleted_count:
-            changed_master += 1
-        else:
+        # Prefer existing canonical index key; then existing exact value.
+        keeper = min(docs, key=lambda item: (
+            0 if item.get("value_lower") == canonical.casefold() else 1,
+            0 if item.get("value") == canonical else 1,
+            str(item["_id"]),
+        ))
+        selector = {
+            "_id": keeper["_id"],
+            "value": keeper.get("value"),
+        }
+        if "value_lower" in keeper:
+            selector["value_lower"] = keeper["value_lower"]
+        outcome = db.institutions.update_one(selector, {
+            "$set": {"value": canonical, "value_lower": canonical.casefold()}
+        })
+        if outcome.matched_count != 1:
             conflicts += 1
-    return changed_records, changed_master, conflicts
+            continue
+        verified = db.institutions.find_one({
+            "_id": keeper["_id"],
+            "value": canonical,
+            "value_lower": canonical.casefold(),
+        })
+        if not verified:
+            conflicts += 1
+            continue
+        for doc in docs:
+            if doc["_id"] == keeper["_id"]:
+                continue
+            guarded = {"_id": doc["_id"], "value": doc.get("value")}
+            if "value_lower" in doc:
+                guarded["value_lower"] = doc["value_lower"]
+            removed = db.institutions.delete_one(guarded).deleted_count
+            master_cleaned += removed
+            conflicts += removed != 1
+    return changed_records, master_cleaned, conflicts
 
 
 def main():
@@ -167,9 +204,13 @@ def main():
     print("Duplicate Institution Master aliases removed:", removed)
     print("Concurrent changes skipped:", conflicts)
     remaining = plan(db)
-    print("Remaining institution aliases:", len(remaining[0]))
-    print("Remaining master corrections:", len(remaining[1]))
-    if conflicts or remaining[0] or remaining[1]:
+    pending_master = sum(remaining[4].values())
+    by_name = Counter(canonical for _, _, canonical in remaining[1])
+    pending_duplicates = sum(max(0, n - 1) for n in by_name.values())
+    print("Remaining record aliases:", len(remaining[0]))
+    print("Remaining master corrections:", pending_master)
+    print("Remaining master duplicate rows:", pending_duplicates)
+    if conflicts or remaining[0] or pending_master or pending_duplicates:
         raise SystemExit("Review skipped/unresolved rows before any retry. Backup retained.")
 
 
