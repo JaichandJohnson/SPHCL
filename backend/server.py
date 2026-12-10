@@ -20,6 +20,7 @@ from typing import List, Optional, Dict, Any
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 from admin_backdate_rules import AdminBackdateError, validate_admin_backdate_override, preserves_authorized_backdated_registration, preserves_registration_identity
+from institution_names import canonical_institution, institution_key, CANONICAL_NAMES
 from backup_service import register_backup, perform_backup
 from sample_removal_rules import SampleRemovalError, plan_registered_sample_removal
 from smo_report import aggregate as aggregate_smo, month_bounds as smo_month_bounds
@@ -1911,7 +1912,25 @@ async def list_institutions(search: Optional[str] = None, user=Depends(get_curre
     if search:
         query["value"] = {"$regex": search, "$options": "i"}
     docs = await db.institutions.find(query, {"_id": 0}).sort("value", 1).limit(100).to_list(100)
-    return [doc.get("value") for doc in docs if doc.get("value")]
+    # Include canonical suggestions even when old aliases are still stored.
+    candidates = [doc.get("value") for doc in docs if doc.get("value")]
+    candidates.extend(CANONICAL_NAMES)
+    if search:
+        needle = institution_key(search)
+        matching = [
+            name for name in candidates
+            if needle in institution_key(name)
+        ]
+        # A user typing an old alias should be offered its canonical equivalent.
+        matching.extend(
+            canonical_institution(name) for name in candidates
+            if needle in institution_key(name)
+        )
+        candidates = matching
+    return sorted(
+        set(canonical_institution(value) for value in candidates if value),
+        key=str.casefold,
+    )[:100]
 
 
 # ---------- Configurable test reference information ----------
@@ -2230,7 +2249,7 @@ async def create_record(
         age=payload.age,
         sex=payload.sex,
         district=payload.district or "Trivandrum",
-        requesting_institution=payload.requesting_institution,
+        requesting_institution=canonical_institution(payload.requesting_institution) or None,
         epid_number=payload.epid_number,
         mr_patient_number=mr_number,
         mr_sequence_year=mr_year,
@@ -2258,11 +2277,11 @@ async def create_record(
     doc["updated_at"] = doc["updated_at"].isoformat()
     await db.records.insert_one(doc)
 
-    institution = str(payload.requesting_institution or "").strip()
+    institution = canonical_institution(payload.requesting_institution)
     if institution:
         await db.institutions.update_one(
-            {"value_lower": institution.lower()},
-            {"$set": {"value": institution, "value_lower": institution.lower(), "updated_at": now_iso()}},
+            {"value_lower": institution.casefold()},
+            {"$set": {"value": institution, "value_lower": institution.casefold(), "updated_at": now_iso()}},
             upsert=True,
         )
     return rec
@@ -2585,6 +2604,10 @@ async def update_record(rid: str, payload: LabRecordUpdate, user=Depends(get_cur
     raw = payload.model_dump(exclude_unset=True)
     expected_updated_at = raw.get("expected_updated_at")
     update = {key: value for key, value in raw.items() if value is not None and key not in {"auto_assign_tests", "expected_updated_at"}}
+    if "requesting_institution" in update:
+        update["requesting_institution"] = canonical_institution(
+            update["requesting_institution"]
+        ) or None
     dataset_doc = await get_dataset(update.get("dataset") or existing.get("dataset") or "routine")
     if "dataset" in update:
         update["dataset"] = dataset_doc["key"]
@@ -2820,11 +2843,11 @@ async def update_record(rid: str, payload: LabRecordUpdate, user=Depends(get_cur
     if outcome.matched_count != 1:
         raise HTTPException(status_code=409, detail="This record changed while you were editing. Reload before saving.")
 
-    institution = str(update.get("requesting_institution") or "").strip()
+    institution = canonical_institution(update.get("requesting_institution"))
     if institution:
         await db.institutions.update_one(
-            {"value_lower": institution.lower()},
-            {"$set": {"value": institution, "value_lower": institution.lower(), "updated_at": now_iso()}},
+            {"value_lower": institution.casefold()},
+            {"$set": {"value": institution, "value_lower": institution.casefold(), "updated_at": now_iso()}},
             upsert=True,
         )
     return _serialize_record(await db.records.find_one({"id": rid}, {"_id": 0}))
@@ -3124,7 +3147,7 @@ async def import_records(file: UploadFile = File(...), user=Depends(get_current_
                     "assigned_panels": [],
                     "remarks": str(remarks).strip() if remarks is not None else None,
                     "sex": str(sex).strip() if sex is not None else None,
-                    "requesting_institution": str(institution).strip() if institution is not None else None,
+                    "requesting_institution": canonical_institution(institution) or None,
                     "epid_number": str(epid_number).strip() if epid_number is not None else None,
                 }
                 groups.append(current_group)
