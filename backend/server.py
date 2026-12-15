@@ -170,10 +170,10 @@ class LabRecord(BaseModel):
     lab_number: str = ""
     date: str
     name: str
-    age: Optional[int] = None
-    age_years: Optional[int] = None
-    age_months: Optional[int] = None
-    age_days: Optional[int] = None
+    age: Optional[int] = Field(default=None, ge=0, le=150)
+    age_years: Optional[int] = Field(default=None, ge=0, le=150)
+    age_months: Optional[int] = Field(default=None, ge=0, le=11)
+    age_days: Optional[int] = Field(default=None, ge=0, le=30)
     sex: Optional[str] = None
     district: str = "Trivandrum"
     requesting_institution: Optional[str] = None
@@ -204,10 +204,10 @@ class LabRecordCreate(BaseModel):
     lab_number: Optional[str] = None
     date: str
     name: str
-    age: Optional[int] = None
-    age_years: Optional[int] = None
-    age_months: Optional[int] = None
-    age_days: Optional[int] = None
+    age: Optional[int] = Field(default=None, ge=0, le=150)
+    age_years: Optional[int] = Field(default=None, ge=0, le=150)
+    age_months: Optional[int] = Field(default=None, ge=0, le=11)
+    age_days: Optional[int] = Field(default=None, ge=0, le=30)
     sex: Optional[str] = None
     district: str = "Trivandrum"
     requesting_institution: Optional[str] = None
@@ -239,10 +239,10 @@ class LabRecordUpdate(BaseModel):
     lab_number: Optional[str] = None
     date: Optional[str] = None
     name: Optional[str] = None
-    age: Optional[int] = None
-    age_years: Optional[int] = None
-    age_months: Optional[int] = None
-    age_days: Optional[int] = None
+    age: Optional[int] = Field(default=None, ge=0, le=150)
+    age_years: Optional[int] = Field(default=None, ge=0, le=150)
+    age_months: Optional[int] = Field(default=None, ge=0, le=11)
+    age_days: Optional[int] = Field(default=None, ge=0, le=30)
     sex: Optional[str] = None
     district: Optional[str] = None
     requesting_institution: Optional[str] = None
@@ -2242,6 +2242,11 @@ async def create_record(
         date=payload.date,
         name=payload.name,
         age=payload.age,
+        age_years=payload.age_years if payload.age_years is not None else (
+            payload.age if payload.age_months is None and payload.age_days is None else None
+        ),
+        age_months=payload.age_months,
+        age_days=payload.age_days,
         sex=payload.sex,
         district=payload.district or "Trivandrum",
         requesting_institution=canonical_institution(payload.requesting_institution) or None,
@@ -2350,7 +2355,12 @@ async def list_records(
     ]
     expressions = {
         "date": "$date", "name": {"$toLower": {"$ifNull": ["$name", ""]}},
-        "age": {"$convert": {"input": {"$ifNull": ["$age_years", "$age"]}, "to": "double", "onError": -1, "onNull": -1}},
+        "age": {"$add": [
+            {"$multiply": [{"$convert": {"input": {"$ifNull": ["$age_years", "$age"]},
+                "to": "double", "onError": -1, "onNull": -1}}, 372]},
+            {"$multiply": [{"$convert": {"input": "$age_months", "to": "double", "onError": 0, "onNull": 0}}, 31]},
+            {"$convert": {"input": "$age_days", "to": "double", "onError": 0, "onNull": 0}},
+        ]},
         "district": {"$toLower": {"$ifNull": ["$district", ""]}},
         "requestingInstitution": {"$toLower": {"$ifNull": ["$requesting_institution", ""]}},
         "lab_number": {"$ifNull": ["$_sort_sample.lab_number", "$lab_number"]},
@@ -2598,7 +2608,11 @@ async def update_record(rid: str, payload: LabRecordUpdate, user=Depends(get_cur
 
     raw = payload.model_dump(exclude_unset=True)
     expected_updated_at = raw.get("expected_updated_at")
-    update = {key: value for key, value in raw.items() if value is not None and key not in {"auto_assign_tests", "expected_updated_at"}}
+    # Age fields must allow explicit nulls so a user can clear a previously entered component.
+    age_fields = {"age", "age_years", "age_months", "age_days"}
+    update = {key: value for key, value in raw.items()
+              if (value is not None or key in age_fields)
+              and key not in {"auto_assign_tests", "expected_updated_at"}}
     if "requesting_institution" in update:
         update["requesting_institution"] = canonical_institution(
             update["requesting_institution"]
