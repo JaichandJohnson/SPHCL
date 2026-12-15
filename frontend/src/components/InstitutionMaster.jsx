@@ -91,6 +91,33 @@ export default function InstitutionMaster() {
       toast.error(error?.response?.data?.detail || "Unable to delete institution");
     } finally { setSaving(""); }
   };
+  const standardizeVariation = async (row, variant) => {
+    const source = variant.name;
+    const target = row.value;
+    if (!window.confirm(
+      `You are confirming that "${source}" and "${target}" are the SAME institution.\n\n` +
+      `Standardize ${variant.count} patient record(s) to "${target}"?\n\n` +
+      "The original spelling will be retained in the audit log, and other institutions will not be changed."
+    )) return;
+    setSaving(row.value);
+    try {
+      const { data } = await api.post("/institutions/standardize-variation", {
+        source_name: source,
+        target_name: target,
+        reason: "Administrator confirmed that the stored name variation refers to this institution",
+      });
+      if (data.ok === false) {
+        toast.error(data.message || "Some records could not be standardized; review remaining names.");
+      } else {
+        toast.success(`Standardized ${data.updated} record(s) to ${target}`);
+      }
+      await load();
+    } catch (error) {
+      toast.error(error?.response?.data?.detail || "Unable to standardize institution variation");
+    } finally {
+      setSaving("");
+    }
+  };
   const filtered = rows.filter(row =>
     (filter === "all" || row.status === filter ||
      (filter === "unused" && Number(row.patient_count) === 0) ||
@@ -195,24 +222,34 @@ export default function InstitutionMaster() {
                       <thead><tr className="border-b">
                         <th scope="col" className="py-1 pr-2 text-left font-medium">Stored institution name</th>
                         <th scope="col" className="py-1 text-right font-medium">Records</th>
+                        <th scope="col" className="py-1 pl-2 text-left font-medium">Review</th>
                       </tr></thead>
                       <tbody>
                         <tr className="border-b">
                           <td className="py-1 pr-2">{row.value} (exact master name)</td>
                           <td className="py-1 text-right tabular-nums">{row.exact_count ?? 0}</td>
+                          <td className="py-1 pl-2 text-slate-500">Master name</td>
                         </tr>
                         {(row.variations || []).map((variant, index) => <tr
                           key={`${variant.name}-${index}`} className="border-b">
                           <td className="py-1 pr-2 break-words">{variant.name}</td>
                           <td className="py-1 text-right tabular-nums">{variant.count}</td>
+                          <td className="py-1 pl-2">
+                            <Button type="button" size="sm" variant="outline"
+                              disabled={saving === row.value || row.status !== "approved"}
+                              onClick={() => standardizeVariation(row, variant)}>
+                              Standardize to master
+                            </Button>
+                          </td>
                         </tr>)}
                         <tr className="font-semibold">
                           <td className="pt-1 pr-2">Total</td>
                           <td className="pt-1 text-right tabular-nums">{row.patient_count}</td>
+                          <td className="pt-1 pl-2"> </td>
                         </tr>
                       </tbody>
                     </table>
-                    <p className="mt-2 text-slate-500">Matched through known aliases or unique spelling, spacing and punctuation normalization. Review the names before approving a merge. No records have been changed.</p>
+                    <p className="mt-2 text-slate-500">These names were matched for counting only. Review each spelling before clicking Standardize to master. That action updates only patient records storing that exact variation and retains an audit/backup of original names.</p>
                   </div>}
                 </div>}
               </td>
