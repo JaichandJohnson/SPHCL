@@ -470,7 +470,7 @@ export default function Records() {
             <tbody className="text-slate-700">
               {loading && (
                 <tr>
-                  <td colSpan={13} className="p-6 text-center">
+                  <td colSpan={14} className="p-6 text-center">
                     Loading…
                   </td>
                 </tr>
@@ -479,7 +479,7 @@ export default function Records() {
               {!loading && items.length === 0 && (
                 <tr>
                   <td
-                    colSpan={13}
+                    colSpan={14}
                     className="p-10 text-center text-slate-500"
                   >
                     No records found.
