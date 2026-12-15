@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import SMOMonthlyReport from "@/components/SMOMonthlyReport";
+import TatGraphs from "@/components/TatGraphs";
 import {
   ArrowCounterClockwise,
   CloudArrowUp,
@@ -614,7 +615,7 @@ export default function Reports() {
               datasets={datasets}
             />
           ) : (
-            <Tat data={tat} filters={filters} datasets={datasets} />
+            <TatGraphs data={tat} filters={filters} datasets={datasets} />
           )}
         </>
       )}
