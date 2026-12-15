@@ -382,7 +382,7 @@ class SMOReportTests(unittest.TestCase):
         self.assertEqual(output["total_completed_tests"], 2)
         self.assertEqual(output["start"], "2026-01-01")
         self.assertEqual(output["end_exclusive"], "2027-01-01")
-        label = next(r for sec in output["sections"] if sec["id"] == "pcr2"
+        label = next(r for sec in output["sections"] if sec["id"] == "pcr1"
                      for r in sec["rows"] if r["name"] == "Leptospira")
         self.assertEqual((label["completed"], label["positive"]), (2, 1))
 
