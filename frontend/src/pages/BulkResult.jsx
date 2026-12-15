@@ -249,6 +249,9 @@ export default function BulkResult() {
           date: record.date,
           name: record.name,
           age: record.age ?? null,
+          age_years: record.age_years ?? null,
+          age_months: record.age_months ?? null,
+          age_days: record.age_days ?? null,
           sex: record.sex || null,
           district: record.district,
           requesting_institution:
