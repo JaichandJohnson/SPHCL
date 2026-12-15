@@ -35,6 +35,10 @@ function Plot({group}) {
 export default function TatGraphs({data,filters,datasets,thresholds=[],dateBasis="completion"}) {
   const [reviewFilter,setReviewFilter]=React.useState("all");
   const [focusNormal,setFocusNormal]=React.useState(false);
+  // Rendering every chart for every historical test at once can freeze
+  // the browser. Render charts in small batches, but keep all data for CSV.
+  const [displayCount,setDisplayCount]=React.useState(12);
+  React.useEffect(()=>{setDisplayCount(12);},[data]);
   const thresholdMap = new Map((thresholds || []).map(item => [
     [item.dataset, item.item_type || "test", item.test].join("::"),
     Number(item.threshold_days),
@@ -55,10 +59,16 @@ export default function TatGraphs({data,filters,datasets,thresholds=[],dateBasis
   const groupsMap=new Map();
   points.forEach(p=>{const key=[p.dataset||"",p.item_type||"test",p.test||"Unknown"].join("::");if(!groupsMap.has(key))groupsMap.set(key,{key,dataset:p.dataset||"",type:p.item_type||"test",test:p.test||"Unknown",points:[]});groupsMap.get(key).points.push(p);});
   const groups=[...groupsMap.values()].sort((a,b)=>a.key.localeCompare(b.key));
+  const shownGroups=groups.slice(0,displayCount);
+  const chartsReadyForPrint=displayCount>=groups.length;
   groups.forEach(g=>{const threshold=thresholdMap.get(g.key);
     g.threshold=Number.isFinite(threshold)?threshold:null;});
   const datasetName=key=>datasets.find(d=>d.key===key)?.name||key;
   const printAll=()=>{
+    if(!chartsReadyForPrint){
+      setDisplayCount(groups.length);
+      return; // All charts are mounted first; next click opens printable full report.
+    }
     const source=document.getElementById("tat-graph-sections");
     if(!source)return;
     const win=window.open("","_blank");if(!win)return;
@@ -81,10 +91,10 @@ export default function TatGraphs({data,filters,datasets,thresholds=[],dateBasis
   };
   return <div className="space-y-3">
     <div className="flex flex-wrap gap-2">
-      <Button variant="outline" disabled={!groups.length} onClick={printAll}><Printer size={16} className="mr-2"/>Print / Save as PDF (landscape)</Button>
+      <Button variant="outline" disabled={!groups.length} onClick={printAll}><Printer size={16} className="mr-2"/>{chartsReadyForPrint?"Print / Save as PDF (landscape)":"Prepare all graphs for PDF"}</Button>
       <Button variant="outline" disabled={!points.length} onClick={exportCsv}>Export data (CSV)</Button>
     </div>
-    <p className="text-sm text-slate-600">Separate graph for every test or panel. X-axis: actual completion date. Y-axis: TAT (days). Date filter: {dateBasis==="registration"?"registration date":"completion date"}. A4 landscape, one graph per printed page.</p>
+    <p className="text-sm text-slate-600">Separate graph for every test or panel. X-axis: actual completion date. Y-axis: TAT (days). Date filter: {dateBasis==="registration"?"registration date":"completion date"}. Showing {Math.min(displayCount,groups.length)} of {groups.length} graphs to keep the page responsive. For the full landscape PDF, select Prepare all graphs for PDF, then Print / Save as PDF.</p>
     <Card className="space-y-3 p-4">
       <h3 className="font-semibold">TAT exceptions and unusual dates</h3>
       <p className="text-sm text-slate-600">{points.filter(p=>p.exceeded).length} results exceed a configured limit; {points.filter(p=>p.suspect).length} results have an unusual TAT (negative or over 365 days). These require review, not automatic deletion or correction. Click Open record to inspect the saved dates.</p>
@@ -125,12 +135,20 @@ export default function TatGraphs({data,filters,datasets,thresholds=[],dateBasis
     </Card>
     <p className="text-xs text-slate-600">Blue = other completed results; amber = configured threshold exceeded; red = TAT over 365 days or negative. The threshold is per test/panel and configured under Master Data.</p>
     <div id="tat-graph-sections" className="space-y-4">
-      {groups.map(g=>{const a=g.points.map(p=>Number(p.tat_days));const average=a.reduce((x,y)=>x+y,0)/a.length;return <section className="tat-sheet" key={g.key}><Card className="p-4">
+      {shownGroups.map(g=>{const a=g.points.map(p=>Number(p.tat_days));const average=a.reduce((x,y)=>x+y,0)/a.length;return <section className="tat-sheet" key={g.key}><Card className="p-4">
         <h3 className="font-semibold">{datasetName(g.dataset)} — {g.test}{g.type==="panel"?" (Panel)":""}</h3>
         <p className="text-xs text-slate-600">Completed: {a.length} · Average: {average.toFixed(2)} days · Minimum: {Math.min(...a)} days · Maximum: {Math.max(...a)} days</p>
         <Plot group={focusNormal ? {...g,points:g.points.filter(p=>!p.suspect)} : g}/>
       </Card></section>;})}
     </div>
+    {groups.length>displayCount && <div className="flex flex-wrap gap-2">
+      <Button variant="outline" onClick={()=>setDisplayCount(n=>Math.min(n+12,groups.length))}>
+        Show 12 more graphs ({groups.length-displayCount} remaining)
+      </Button>
+      <Button variant="outline" onClick={()=>setDisplayCount(groups.length)}>
+        Show all graphs
+      </Button>
+    </div>}
     {!groups.length&&<Card className="p-8 text-center">No completed tests for the selected filters.</Card>}
   </div>;
 }
