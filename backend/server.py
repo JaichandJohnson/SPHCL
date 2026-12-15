@@ -3963,12 +3963,19 @@ def _monthly_bucket(value):
     return _statistics_bucket(value)
 
 
-async def _monthly_summary_data(month: str, selected: List[str]):
-    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month):
-        raise HTTPException(status_code=422, detail="Month must be YYYY-MM")
-    start = month + "-01"
-    year, month_number = map(int, month.split("-"))
-    end = f"{year + (month_number == 12):04d}-{(month_number % 12) + 1:02d}-01"
+async def _monthly_summary_data(date_from: str, date_to: str, selected: List[str]):
+    # Inclusive clinical date range; internal comparison uses an exclusive end.
+    from datetime import date as calendar_date
+    try:
+        first = calendar_date.fromisoformat(date_from)
+        last = calendar_date.fromisoformat(date_to)
+        if first > last:
+            raise ValueError("From date exceeds To date")
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail="Supply valid From and To dates (YYYY-MM-DD), in order") from exc
+    start = first.isoformat()
+    end = (last + timedelta(days=1)).isoformat()
+    month = first.strftime("%Y-%m") if first.year == last.year and first.month == last.month else ""
     configured = await db.datasets.find({}, {"_id": 0, "key": 1, "name": 1}).to_list(1000)
     names = {d["key"]: d.get("name") or d["key"] for d in configured}
     keys = set(selected or names)
@@ -4067,7 +4074,8 @@ async def _monthly_summary_data(month: str, selected: List[str]):
     n = totals["tat_assessed"]
     totals["average_tat_days"] = round(totals["tat_days_sum"] / n, 2) if n else None
     totals["tat_compliance_percent"] = round(100 * totals["tat_within"] / n, 1) if n else None
-    return {"month": month, "generated_at": datetime.now(timezone.utc).isoformat(),
+    return {"month": month, "date_from": date_from, "date_to": date_to,
+            "generated_at": datetime.now(timezone.utc).isoformat(),
             "datasets": sorted(keys), "rows": list(rows.values()), "totals": totals,
             "testing": sorted(tests.values(), key=lambda r: (r["dataset_name"], r["item_type"], r["test"]))}
 
@@ -4175,14 +4183,30 @@ async def smo_monthly_report_export(
     )
 
 
+def _statistics_date_range(month: Optional[str], date_from: Optional[str], date_to: Optional[str]):
+    if date_from and date_to:
+        return date_from, date_to
+    if month and re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month):
+        first = datetime.strptime(month, "%Y-%m").date()
+        next_month = (first.replace(day=28) + timedelta(days=4)).replace(day=1)
+        return first.isoformat(), (next_month - timedelta(days=1)).isoformat()
+    raise HTTPException(status_code=422, detail="Select From and To dates")
+
+
 @api_router.get("/reports/monthly-summary")
-async def monthly_summary(month: str, datasets: Optional[str] = None, user=Depends(get_current_user)):
-    return await _monthly_summary_data(month, [v for v in (datasets or "").split(",") if v])
+async def monthly_summary(month: Optional[str] = None, datasets: Optional[str] = None,
+                          date_from: Optional[str] = None, date_to: Optional[str] = None,
+                          user=Depends(get_current_user)):
+    first, last = _statistics_date_range(month, date_from, date_to)
+    return await _monthly_summary_data(first, last, [v for v in (datasets or "").split(",") if v])
 
 
 @api_router.get("/reports/monthly-summary/export")
-async def monthly_summary_export(month: str, datasets: Optional[str] = None, user=Depends(get_current_user)):
-    data = await _monthly_summary_data(month, [v for v in (datasets or "").split(",") if v])
+async def monthly_summary_export(month: Optional[str] = None, datasets: Optional[str] = None,
+                                 date_from: Optional[str] = None, date_to: Optional[str] = None,
+                                 user=Depends(get_current_user)):
+    first, last = _statistics_date_range(month, date_from, date_to)
+    data = await _monthly_summary_data(first, last, [v for v in (datasets or "").split(",") if v])
     import openpyxl
     from openpyxl.styles import Font, PatternFill, Alignment
     from openpyxl.utils import get_column_letter
@@ -4202,7 +4226,7 @@ async def monthly_summary_export(month: str, datasets: Optional[str] = None, use
                 ("Other", "other"), ("Not Tested", "not_done"), ("Pending", "pending")])]
     for title, entries, columns in sheets:
         ws = book.create_sheet(title)
-        ws.append(["MDS LIMS — Monthly Laboratory Summary", "Month: " + month])
+        ws.append(["MDS LIMS — Statistics", "Period: " + first + " to " + last])
         ws.append(["Datasets: " + ", ".join(data["datasets"])])
         ws.append([heading for heading, _ in columns])
         for item in entries:
@@ -4217,7 +4241,8 @@ async def monthly_summary_export(month: str, datasets: Optional[str] = None, use
             ws.column_dimensions[get_column_letter(col)].width = min(40, max(16, len(heading) + 3))
         ws.row_dimensions[3].height = 34
     notes = book.create_sheet("Definitions")
-    for line in ["Monthly report definitions", "Received: sample receipt date in selected month.",
+    for line in ["Statistics report definitions", "Selected period: " + first + " to " + last,
+                 "Received: sample receipt date in selected period.",
                  "Completed: samples with at least one performed test result dated in selected month (not necessarily all tests completed).",
                  "Completed — Not Tested: samples with a Not Tested result dated in selected month; excluded from performed counts and TAT.",
                  "Pending: samples received in month with no result recorded at report generation.",
@@ -4232,7 +4257,7 @@ async def monthly_summary_export(month: str, datasets: Optional[str] = None, use
     book.save(output)
     output.seek(0)
     return StreamingResponse(output, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f'attachment; filename="MDS_LIMS_Monthly_{month}.xlsx"'})
+        headers={"Content-Disposition": f'attachment; filename="MDS_LIMS_Statistics_{first}_{last}.xlsx"'})
 
 @api_router.get("/reports/test-statistics")
 async def test_statistics_report(
