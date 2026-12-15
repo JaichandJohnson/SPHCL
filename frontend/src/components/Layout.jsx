@@ -51,7 +51,7 @@ function NavItem({ to, icon: Icon, label, pendingCount = 0 }) {
     >
       <Icon size={19} weight="duotone" />
       <span>{label}</span>
-      {to === "/settings" && pendingCount > 0 && <span className="ml-auto rounded-full bg-amber-100 px-2 text-xs font-semibold text-amber-900" aria-label={`${pendingCount} institutions awaiting approval`}>{pendingCount}</span>}
+      {to === "/settings" && pendingCount > 0 && <span className="ml-auto rounded-full bg-amber-100 px-2 text-xs font-semibold text-amber-900" aria-label={`${pendingCount} institution names awaiting review`}>{pendingCount}</span>}
     </NavLink>
   );
 }
@@ -69,7 +69,7 @@ export default function Layout() {
         const status = await api.get("/master/status");
         if (!status.data?.unlocked) { if(active) setPendingInstitutions(0); return; }
         const response = await api.get("/institutions/pending-count");
-        if (active) setPendingInstitutions(response.data.pending || 0);
+        if (active) setPendingInstitutions(response.data.needs_review ?? response.data.pending ?? 0);
       } catch { if (active) setPendingInstitutions(0); }
     };
     refresh();
