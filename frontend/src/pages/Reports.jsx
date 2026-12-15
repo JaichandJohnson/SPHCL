@@ -160,7 +160,8 @@ export default function Reports() {
   });
   const [tatThresholds, setTatThresholds] = useState([]);
   const [monthly, setMonthly] = useState(null);
-  const [monthlyMonth, setMonthlyMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [monthlyDateFrom, setMonthlyDateFrom] = useState(() => new Date().toISOString().slice(0, 7) + "-01");
+  const [monthlyDateTo, setMonthlyDateTo] = useState(() => new Date().toISOString().slice(0, 10));
   const [monthlyDatasets, setMonthlyDatasets] = useState(null);
 
   useEffect(() => {
@@ -208,7 +209,7 @@ export default function Reports() {
         return; // the SMO component handles its own month selection and preview
       } else if (tab === "monthly") {
         if (!monthlyKeys.length) throw new Error("Select a dataset");
-        const response = await api.get("/reports/monthly-summary", {params: {month: monthlyMonth, datasets: monthlyKeys.join(",")}});
+        const response = await api.get("/reports/monthly-summary", {params: {date_from: monthlyDateFrom, date_to: monthlyDateTo, datasets: monthlyKeys.join(",")}});
         setMonthly(response.data);
       } else if (tab === "individual") {
         const response = await api.get("/records", {
@@ -475,8 +476,8 @@ export default function Reports() {
     ["statistics", "Test Statistics"],
     ["tat", "TAT Graph"],
     ["tat_report", "TAT Report"],
-    ["monthly", "Monthly Summary"],
-    ["smo", "SMO Monthly Conference"],
+    ["monthly", "Statistics"],
+    ["smo", "Monthly statistics"],
   ];
 
   return (
@@ -504,7 +505,7 @@ export default function Reports() {
       </div>
 
       {tab === "monthly" ? (
-        <MonthlySummary data={monthly} month={monthlyMonth} setMonth={value => {setMonthlyMonth(value);setMonthly(null);}} datasets={datasets} selected={monthlyKeys} setSelected={value => {setMonthlyDatasets(value);setMonthly(null);}} run={run} loading={loading} />
+        <MonthlySummary data={monthly} dateFrom={monthlyDateFrom} dateTo={monthlyDateTo} setDateFrom={value => {setMonthlyDateFrom(value);setMonthly(null);}} setDateTo={value => {setMonthlyDateTo(value);setMonthly(null);}} datasets={datasets} selected={monthlyKeys} setSelected={value => {setMonthlyDatasets(value);setMonthly(null);}} run={run} loading={loading} />
       ) : tab === "smo" ? (
         <SMOMonthlyReport />
       ) : tab === "individual" ? (
@@ -2203,17 +2204,34 @@ function TatReport({
 }
 
 
-function MonthlySummary({data, month, setMonth, datasets, selected, setSelected, run, loading}) {
+function MonthlySummary({data, dateFrom, dateTo, setDateFrom, setDateTo, datasets, selected, setSelected, run, loading}) {
   const [downloading, setDownloading] = useState(false);
+  const valid = dateFrom && dateTo && dateFrom <= dateTo;
   const columns = [["Dataset","name"],["Received","received"],["Completed*","completed"],["Completed — Not Tested","not_done"],["Pending*","pending"],["Rejected","rejected"],["TAT assessed","tat_assessed"],["Within","tat_within"],["Exceeded","tat_exceeded"],["Average TAT (days)","average_tat_days"],["Compliance (%)","tat_compliance_percent"]];
   const testColumns = [["Dataset","dataset_name"],["Type","item_type"],["Test / Panel","test"],["Assigned","assigned"],["Positive","positive"],["Negative","negative"],["Indeterminate","indeterminate"],["Other","other"],["Not Tested","not_done"],["Pending","pending"]];
   const printableTable = (cols, rows) => `<table><thead><tr>${cols.map(([title])=>`<th>${tatEscape(title)}</th>`).join("")}</tr></thead><tbody>${rows.map(r=>`<tr>${cols.map(([,key])=>`<td>${tatEscape(r[key] ?? "—")}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
-  const print = () => data && tatPrint("Monthly Laboratory Summary Report", `Month: ${tatEscape(data.month)} | Datasets: ${data.datasets.map(k=>datasets.find(d=>d.key===k)?.name||k).join(", ")}`, `<h3>Consolidated and dataset-wise summary</h3>${printableTable(columns,[...data.rows,data.totals])}<h3>Testing summary — samples received in month</h3>${printableTable(testColumns,data.testing)}<p>*Completed: samples with at least one performed result dated in month. Not Tested: samples with a Not Tested result dated in month (reported separately); undated Not Tested results cannot be assigned to a completion month. Pending: samples received in month with no result entered. TAT: performed test/panel results in month with a configured threshold, in calendar days. Report reflects current records, not a locked month-end snapshot.</p><p>Prepared by: __________________ &nbsp; Reviewed by: __________________</p>`);
-  const excel = async () => {setDownloading(true);try {const response=await api.get("/reports/monthly-summary/export",{params:{month,datasets:selected.join(",")},responseType:"blob"});const url=URL.createObjectURL(response.data);const a=document.createElement("a");a.href=url;a.download=`MDS_LIMS_Monthly_${month}.xlsx`;document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);}catch(e){toast.error(e?.response?.data?.detail||"Monthly Excel export failed");}finally{setDownloading(false);}};
+  const definitions = "Completed: samples with at least one performed result during the selected period, regardless of registration date. Not Tested: separately counted when dated within the period. Pending: samples received within the period with no result entered. TAT: completed test/panel results within the period with a configured threshold. These are live figures, not a locked historical snapshot.";
+  const print = () => data && tatPrint("Statistics", {"From": dateFrom, "To": dateTo, "Datasets": data.datasets.map(k=>datasets.find(d=>d.key===k)?.name||k).join(", ")}, `<h3>Consolidated and dataset-wise summary</h3>${printableTable(columns,[...data.rows,data.totals])}<h3>Testing summary — samples received during period</h3>${printableTable(testColumns,data.testing)}<p>${tatEscape(definitions)}</p><p>Prepared by: __________________ &nbsp; Reviewed by: __________________</p>`);
+  const excel = async () => {setDownloading(true);try {const response=await api.get("/reports/monthly-summary/export",{params:{date_from:dateFrom,date_to:dateTo,datasets:selected.join(",")},responseType:"blob"});tatDownload(response.data,`MDS_LIMS_Statistics_${dateFrom}_${dateTo}.xlsx`);}catch(e){toast.error(e?.response?.data?.detail||"Statistics Excel export failed");}finally{setDownloading(false);}};
   return <Card className="p-4 space-y-4">
-    <h2 className="font-semibold text-lg">Monthly Laboratory Summary Report</h2>
-    <div className="flex flex-wrap gap-3 items-end"><label className="text-sm">Reporting month <Input type="month" value={month} onChange={e=>setMonth(e.target.value)} /></label><Button type="button" variant="outline" onClick={()=>setSelected(datasets.map(d=>d.key))}>Select all</Button><Button type="button" variant="outline" onClick={()=>setSelected([])}>Clear all</Button><Button disabled={loading||!month||!selected.length} onClick={run}>{loading?"Loading…":"Generate report"}</Button></div>
+    <h2 className="font-semibold text-lg">Statistics</h2>
+    <div className="flex flex-wrap gap-3 items-end">
+      <label className="text-sm">From <Input type="date" value={dateFrom} onChange={e=>setDateFrom(e.target.value)} /></label>
+      <label className="text-sm">To <Input type="date" value={dateTo} onChange={e=>setDateTo(e.target.value)} /></label>
+      <Button type="button" variant="outline" onClick={()=>{ const year = new Date().getFullYear();setDateFrom(`${year}-01-01`);setDateTo(`${year}-12-31`);}}>Current year</Button>
+      <Button type="button" variant="outline" onClick={()=>{const now = new Date(); const year=now.getFullYear();const month=String(now.getMonth()+1).padStart(2,"0");setDateFrom(`${year}-${month}-01`);setDateTo(new Date(year,now.getMonth()+1,0).toLocaleDateString("en-CA"));}}>Current month</Button>
+      <Button type="button" variant="outline" onClick={()=>setSelected(datasets.map(d=>d.key))}>Select all</Button>
+      <Button type="button" variant="outline" onClick={()=>setSelected([])}>Clear all</Button>
+      <Button disabled={loading||!valid||!selected.length} onClick={run}>{loading?"Loading…":"Generate statistics"}</Button>
+    </div>
+    {!valid && <p className="text-sm text-red-700">Choose a valid From–To date range.</p>}
     <div className="grid grid-cols-2 md:grid-cols-4 gap-2">{datasets.map(d=><label key={d.key} className="flex gap-2 items-center text-sm"><input type="checkbox" checked={selected.includes(d.key)} onChange={e=>setSelected(e.target.checked?[...selected,d.key]:selected.filter(k=>k!==d.key))}/>{d.name}</label>)}</div>
-    {data && <><div className="flex flex-wrap gap-2"><Button variant="outline" onClick={print}><Printer size={16} className="mr-2"/>Print / Save as PDF</Button><Button variant="outline" onClick={excel} disabled={downloading}>{downloading?"Exporting…":"Export Excel (.xlsx)"}</Button></div><div className="text-sm text-slate-600">Month: {data.month} · {data.datasets.length} dataset(s) · Generated: {new Date(data.generated_at).toLocaleString()}</div><h3 className="font-semibold">Consolidated and dataset-wise summary</h3><div className="overflow-x-auto"><table className="w-full min-w-[1050px] text-xs"><thead><tr>{columns.map(([name])=><th key={name} className="border p-2 text-left">{name}</th>)}</tr></thead><tbody>{[...data.rows,data.totals].map((r,i)=><tr key={i} className={i===data.rows.length?"font-bold bg-slate-100":""}>{columns.map(([,key])=><td key={key} className="border p-2">{r[key]??"—"}</td>)}</tr>)}</tbody></table></div><h3 className="font-semibold">Test / panel summary for samples received in month</h3><div className="overflow-x-auto"><table className="w-full min-w-[950px] text-xs"><thead><tr>{testColumns.map(([name])=><th key={name} className="border p-2 text-left">{name}</th>)}</tr></thead><tbody>{data.testing.map((r,i)=><tr key={i}>{testColumns.map(([,key])=><td key={key} className="border p-2">{r[key]??"—"}</td>)}</tr>)}</tbody></table></div><p className="text-xs text-slate-600">*Completed counts samples with at least one performed result dated in the month; it does not mean every assigned test is complete. Completed — Not Tested counts samples with at least one Not Tested result dated in the month, separately from performed results. Pending counts samples received in the month with no result entered. Not Tested without a result date cannot be assigned to a completion month. TAT counts performed test/panel results in the month with configured thresholds, in calendar days. These are live figures, not a locked month-end snapshot.</p></>}
+    {data && <><div className="flex flex-wrap gap-2"><Button variant="outline" onClick={print}><Printer size={16} className="mr-2"/>Print / Save as PDF</Button><Button variant="outline" onClick={excel} disabled={downloading}>{downloading?"Exporting…":"Export Excel (.xlsx)"}</Button></div>
+      <div className="text-sm text-slate-600">Period: {data.date_from} to {data.date_to} · {data.datasets.length} dataset(s) · Generated: {new Date(data.generated_at).toLocaleString()}</div>
+      <h3 className="font-semibold">Consolidated and dataset-wise summary</h3>
+      <div className="overflow-x-auto"><table className="w-full min-w-[1050px] text-xs"><thead><tr>{columns.map(([name])=><th key={name} className="border p-2 text-left">{name}</th>)}</tr></thead><tbody>{[...data.rows,data.totals].map((r,i)=><tr key={i} className={i===data.rows.length?"font-bold bg-slate-100":""}>{columns.map(([,key])=><td key={key} className="border p-2">{r[key]??"—"}</td>)}</tr>)}</tbody></table></div>
+      <h3 className="font-semibold">Test / panel summary for samples received during period</h3>
+      <div className="overflow-x-auto"><table className="w-full min-w-[950px] text-xs"><thead><tr>{testColumns.map(([name])=><th key={name} className="border p-2 text-left">{name}</th>)}</tr></thead><tbody>{data.testing.map((r,i)=><tr key={i}>{testColumns.map(([,key])=><td key={key} className="border p-2">{r[key]??"—"}</td>)}</tr>)}</tbody></table></div><p className="text-xs text-slate-600">{definitions}</p>
+    </>}
   </Card>;
 }
