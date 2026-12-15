@@ -1,3 +1,4 @@
+import { displayAge, ageSortValue } from "@/lib/age";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { Card } from "@/components/ui/card";
@@ -48,16 +49,7 @@ const shortEpid = (value) => {
   return parts.length >= 4 ? parts.slice(-4).join(" ") : value || "—";
 };
 
-const displayAge = (record) => {
-  const years = record.age_years ?? record.age;
-  const months = record.age_months;
-  const days = record.age_days;
-  const parts = [];
-  if (years !== null && years !== undefined && years !== "") parts.push(`${years}y`);
-  if (months !== null && months !== undefined && months !== "") parts.push(`${months}m`);
-  if (days !== null && days !== undefined && days !== "") parts.push(`${days}d`);
-  return parts.length ? parts.join(" ") : "—";
-};
+
 
 const day = (value) => {
   if (!value) return null;
@@ -209,7 +201,7 @@ const sortVal = (record, column) => {
     epid_number: first.epidNumber || "",
     date: record.date || "",
     name: record.name || "",
-    age: Number(record.age ?? -1),
+    age: ageSortValue(record),
     district: record.district || "",
     requestingInstitution: record.requesting_institution || "",
     sample_type: first.sampleType || "",
@@ -539,7 +531,7 @@ export default function Records() {
                           {firstRecordRow ? record.name : ""}
                         </td>
                         <td className="px-3 py-2">
-                          {firstRecordRow ? record.age ?? "—" : ""}
+                          {firstRecordRow ? displayAge(record) : ""}
                         </td>
                         <td className="px-3 py-2">
                           {firstRecordRow ? (selectedDataset === "typhoid_surveillance" ? record.requesting_institution || "" : record.district) : ""}
