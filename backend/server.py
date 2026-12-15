@@ -10,7 +10,6 @@ import io
 import logging
 import uuid
 import re
-from difflib import SequenceMatcher
 import httpx
 from google.oauth2 import id_token
 from google.auth.transport import requests as google_requests
@@ -21,7 +20,8 @@ from typing import List, Optional, Dict, Any
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 from admin_backdate_rules import AdminBackdateError, validate_admin_backdate_override, preserves_authorized_backdated_registration, preserves_registration_identity
-from institution_names import canonical_institution, institution_key, CANONICAL_NAMES, matching_canonical_institutions, is_known_institution
+from institution_names import (canonical_institution, institution_key, CANONICAL_NAMES,
+    matching_canonical_institutions, is_known_institution, possible_duplicate_institutions)
 from backup_service import register_backup, perform_backup
 from sample_removal_rules import SampleRemovalError, plan_registered_sample_removal
 from smo_report import aggregate as aggregate_smo, month_bounds as smo_month_bounds
@@ -2020,20 +2020,12 @@ async def institution_master(user=Depends(require_master_access)):
         if not name:
             continue
         key = institution_key(name)
-        suggestions = sorted(
-            [(other, SequenceMatcher(None, key, institution_key(other)).ratio())
-             for other in names if other != name
-             and (len(set(key.split()) & set(institution_key(other).split())) >= 1
-                  or SequenceMatcher(None, key, institution_key(other)).ratio() >= 0.85)],
-            key=lambda item: (-item[1], item[0])
-        )
+        suggestions = possible_duplicate_institutions(name, names)
         result.append({
             "value": name, "status": entry.get("status") or "approved",
-            "patient_count": sum(n for raw, n in by_name.items()
-                                 if institution_key(raw) == key),
+            "patient_count": by_name.get(name, 0),
             "aliases": entry.get("aliases") or [],
-            "suggestions": [{"value": candidate, "similarity": round(ratio, 2)}
-                            for candidate, ratio in suggestions[:3] if ratio >= 0.68],
+            "suggestions": suggestions,
         })
     pending = sum(row["status"] == "pending" for row in result)
     unregistered = sum(row["status"] == "unregistered" for row in result)
