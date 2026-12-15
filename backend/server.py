@@ -2032,15 +2032,30 @@ async def review_institution(institution_name: str, payload: InstitutionReviewPa
                              user=Depends(require_master_access)):
     source = await db.institutions.find_one({"value_lower": institution_name.casefold()})
     if not source:
-        raise HTTPException(status_code=404, detail="Institution not found in master")
+        # Older imported patient records can contain names not yet present in
+        # the autocomplete collection. They must also be reviewable.
+        in_records = await db.records.count_documents({"requesting_institution": institution_name})
+        if not in_records:
+            raise HTTPException(status_code=404, detail="Institution not found")
+        source = {"_id": None, "value": institution_name, "aliases": [], "status": "unregistered"}
     if payload.action not in {"approve", "merge"}:
         raise HTTPException(status_code=422, detail="Action must be approve or merge")
     if payload.action == "approve":
-        await db.institutions.update_one(
-            {"_id": source["_id"]},
-            {"$set": {"status": "approved", "reviewed_at": now_iso(),
-                      "reviewed_by": user.get("user_id", "")}},
-        )
+        if source["_id"] is None:
+            await db.institutions.update_one(
+                {"value_lower": institution_name.casefold()},
+                {"$set": {"value": institution_name, "status": "approved",
+                          "reviewed_at": now_iso(), "reviewed_by": user.get("user_id", "")},
+                 "$setOnInsert": {"value_lower": institution_name.casefold(),
+                                  "aliases": [], "created_at": now_iso()}},
+                upsert=True,
+            )
+        else:
+            await db.institutions.update_one(
+                {"_id": source["_id"]},
+                {"$set": {"status": "approved", "reviewed_at": now_iso(),
+                          "reviewed_by": user.get("user_id", "")}},
+            )
         await db.institution_audit.insert_one({
             "action": "approve", "source": source["value"], "at": now_iso(),
             "user_id": user.get("user_id", ""), "reason": payload.reason,
@@ -2083,7 +2098,8 @@ async def review_institution(institution_name: str, payload: InstitutionReviewPa
             ]},
         }}
     )
-    await db.institutions.delete_one({"_id": source["_id"]})
+    if source["_id"] is not None:
+        await db.institutions.delete_one({"_id": source["_id"]})
     await db.institution_audit.insert_one({
         "audit_id": audit_id, "action": "merge_completed",
         "source": old_name, "target": new_name, "at": now_iso(),
