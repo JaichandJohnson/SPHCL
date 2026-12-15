@@ -1,0 +1,57 @@
+name: Validate MDS LIMS source
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - "frontend/src/**"
+      - ".github/workflows/validate-lims-source.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile Python sources without connecting to any database
+        run: python -m compileall -q backend
+      - name: Test institution aliases and SMO statistics date ranges
+        env:
+          PYTHONPATH: backend
+        run: |
+          python -m unittest discover -s backend -p 'test_institution_names.py' -v
+          python -m unittest discover -s backend -p 'test_smo_monthly_report.py' -v
+
+  validate-frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install JSX syntax checker
+        run: npm install --global esbuild@0.25.12
+      - name: Parse affected UI modules
+        run: |
+          set -eu
+          for file in \
+            frontend/src/lib/age.js \
+            frontend/src/pages/DataEntry.jsx \
+            frontend/src/pages/Records.jsx \
+            frontend/src/pages/Reports.jsx \
+            frontend/src/pages/ReportPrint.jsx \
+            frontend/src/pages/IndividualResult.jsx \
+            frontend/src/pages/BulkResult.jsx \
+            frontend/src/pages/Settings.jsx \
+            frontend/src/components/Layout.jsx \
+            frontend/src/components/SMOMonthlyReport.jsx \
+            frontend/src/components/InstitutionMaster.jsx; do
+            esbuild "$file" --bundle --external:'*' --outfile=/tmp/parsed.js --log-level=error
+          done
