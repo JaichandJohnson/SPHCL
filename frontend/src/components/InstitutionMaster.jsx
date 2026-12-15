@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 
 export default function InstitutionMaster() {
   const [rows, setRows] = useState([]);
+  const [expandedVariations, setExpandedVariations] = useState({});
   const [reconciliation, setReconciliation] = useState(null);
   const [audit, setAudit] = useState(null);
   const [checking, setChecking] = useState(false);
@@ -174,11 +175,46 @@ export default function InstitutionMaster() {
               <td className="p-2 font-medium">{row.value}</td>
               <td className="p-2"><span className={`rounded px-2 py-1 text-xs ${row.status === "pending" ? "bg-amber-100 text-amber-800" : row.status === "approved" ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-700"}`}>{row.status}</span></td>
               <td className="p-2 tabular-nums">
-                {row.patient_count}
-                {!!row.variation_count && <span className="block text-xs text-amber-800"
-                  title={(row.variations || []).map(item=>`${item.name}: ${item.count}`).join("; ")}>
-                  Includes {row.variation_count} under confirmed variations
-                </span>}
+                <span className="font-medium">{row.patient_count}</span>
+                {!!row.variation_count && <div className="mt-1 text-xs">
+                  <button type="button"
+                    className="text-blue-700 underline underline-offset-2 hover:text-blue-900"
+                    aria-expanded={Boolean(expandedVariations[row.value])}
+                    aria-controls={`institution-variants-${row.value.replace(/[^a-z0-9]/gi, "-")}`}
+                    onClick={() => setExpandedVariations(curr => ({
+                      ...curr, [row.value]: !curr[row.value],
+                    }))}>
+                    {expandedVariations[row.value] ? "Hide" : "View"} alternative names
+                    ({(row.variations || []).length} names, {row.variation_count} records)
+                  </button>
+                  {expandedVariations[row.value] && <div
+                    id={`institution-variants-${row.value.replace(/[^a-z0-9]/gi, "-")}`}
+                    className="mt-2 min-w-[240px] rounded border bg-slate-50 p-2 text-slate-700">
+                    <p className="mb-1 font-semibold">Names found in patient records</p>
+                    <table className="w-full text-xs">
+                      <thead><tr className="border-b">
+                        <th scope="col" className="py-1 pr-2 text-left font-medium">Stored institution name</th>
+                        <th scope="col" className="py-1 text-right font-medium">Records</th>
+                      </tr></thead>
+                      <tbody>
+                        <tr className="border-b">
+                          <td className="py-1 pr-2">{row.value} (exact master name)</td>
+                          <td className="py-1 text-right tabular-nums">{row.exact_count ?? 0}</td>
+                        </tr>
+                        {(row.variations || []).map((variant, index) => <tr
+                          key={`${variant.name}-${index}`} className="border-b">
+                          <td className="py-1 pr-2 break-words">{variant.name}</td>
+                          <td className="py-1 text-right tabular-nums">{variant.count}</td>
+                        </tr>)}
+                        <tr className="font-semibold">
+                          <td className="pt-1 pr-2">Total</td>
+                          <td className="pt-1 text-right tabular-nums">{row.patient_count}</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                    <p className="mt-2 text-slate-500">Matched through known aliases or unique spelling, spacing and punctuation normalization. Review the names before approving a merge. No records have been changed.</p>
+                  </div>}
+                </div>}
               </td>
               <td className="p-2 text-xs">{row.suggestions?.map(s => s.value).join("; ") || "—"}</td>
               <td className="p-2 min-w-56">
