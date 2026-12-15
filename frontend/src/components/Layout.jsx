@@ -14,6 +14,7 @@ import {
   UploadSimple,
 } from "@phosphor-icons/react";
 import { useAuth } from "@/context/AuthContext";
+import { api } from "@/lib/api";
 import { Toaster } from "@/components/ui/sonner";
 import {
   getLastSync,
@@ -36,7 +37,7 @@ const navItems = [
   { to: "/backup", icon: HardDrives, label: "Backup & Restore" },
 ];
 
-function NavItem({ to, icon: Icon, label }) {
+function NavItem({ to, icon: Icon, label, pendingCount = 0 }) {
   return (
     <NavLink
       to={to}
@@ -50,6 +51,7 @@ function NavItem({ to, icon: Icon, label }) {
     >
       <Icon size={19} weight="duotone" />
       <span>{label}</span>
+      {to === "/settings" && pendingCount > 0 && <span className="ml-auto rounded-full bg-amber-100 px-2 text-xs font-semibold text-amber-900" aria-label={`${pendingCount} institutions awaiting approval`}>{pendingCount}</span>}
     </NavLink>
   );
 }
@@ -59,6 +61,22 @@ export default function Layout() {
   const navigate = useNavigate();
   const [, setTick] = React.useState(0);
   const [syncing, setSyncing] = React.useState(false);
+  const [pendingInstitutions, setPendingInstitutions] = React.useState(0);
+  React.useEffect(() => {
+    let active = true;
+    const refresh = async () => {
+      try {
+        const status = await api.get("/master/status");
+        if (!status.data?.unlocked) { if(active) setPendingInstitutions(0); return; }
+        const response = await api.get("/institutions/pending-count");
+        if (active) setPendingInstitutions(response.data.pending || 0);
+      } catch { if (active) setPendingInstitutions(0); }
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 60000);
+    window.addEventListener("focus", refresh);
+    return () => { active = false; window.clearInterval(timer); window.removeEventListener("focus", refresh); };
+  }, []);
 
   React.useEffect(
     () =>
@@ -93,7 +111,7 @@ export default function Layout() {
 
         <nav className="flex-1 space-y-1 overflow-y-auto p-3">
           {navItems.map((item) => (
-            <NavItem key={item.to} {...item} />
+            <NavItem key={item.to} {...item} pendingCount={pendingInstitutions} />
           ))}
         </nav>
 
