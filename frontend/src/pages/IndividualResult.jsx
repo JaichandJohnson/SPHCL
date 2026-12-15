@@ -1,3 +1,4 @@
+import { displayAge, ageSortValue } from "@/lib/age";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import DiphtheriaASTEditor, { eligibleDiphtheriaCulture, getDiphtheriaAstRows, setDiphtheriaAstRows } from "@/components/DiphtheriaASTEditor";
 import { api } from "@/lib/api";
@@ -126,7 +127,8 @@ const flattenRecords = (records, pendingKeys) => {
           epidNumber: sample.epid_number || record.epid_number || "",
           date: record.date || "",
           name: record.name || "",
-          age: record.age ?? "",
+          age: displayAge(record),
+          age_sort: ageSortValue(record),
           sex: record.sex || "",
           district: record.district || "",
           requestingInstitution: record.requesting_institution || "",
@@ -152,7 +154,7 @@ const sortValue = (row, column) => {
     epidNumber: row.epidNumber,
     date: row.date,
     name: row.name,
-    age: Number(row.age || -1),
+    age: row.age_sort,
     district: row.district,
     sampleType: row.sampleType,
     testName: row.testName,
@@ -651,6 +653,9 @@ export default function IndividualResult() {
           date: record.date,
           name: record.name,
           age: record.age ?? null,
+          age_years: record.age_years ?? null,
+          age_months: record.age_months ?? null,
+          age_days: record.age_days ?? null,
           sex: record.sex || null,
           district: record.district,
           requesting_institution:
