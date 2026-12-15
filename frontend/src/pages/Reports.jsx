@@ -36,6 +36,17 @@ const fmt = (value) => {
 
 
 
+const isTatTab = (value) => value === "tat" || value === "tat_report";
+const localIsoDate = (date) => {
+  const adjusted = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+  return adjusted.toISOString().slice(0, 10);
+};
+const recentTatDates = () => {
+  const end = new Date();
+  const start = new Date(end);
+  start.setDate(start.getDate() - 89);
+  return { date_from: localIsoDate(start), date_to: localIsoDate(end) };
+};
 const emptyFilters = {
   dataset: ANY,
   test: ANY,
@@ -114,6 +125,30 @@ const allSampleTests = (record) => {
   );
 };
 
+class TatErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { failed: false, message: "" };
+  }
+  static getDerivedStateFromError(error) {
+    return { failed: true, message: String(error?.message || error || "Unknown rendering issue") };
+  }
+  componentDidCatch(error, details) {
+    // Diagnostic is visible in the browser console, not stored in patient data.
+    console.error("TAT report rendering failure", error, details);
+  }
+  render() {
+    if (this.state.failed) {
+      return <Card className="p-6 space-y-2">
+        <p className="font-semibold text-red-700">TAT display encountered an error</p>
+        <p className="text-sm">The data could not be displayed: {this.state.message}</p>
+        <p className="text-sm text-slate-600">Try a shorter date range and click Apply. The database has not been modified.</p>
+      </Card>;
+    }
+    return this.props.children;
+  }
+}
+
 export default function Reports() {
   const navigate = useNavigate();
   const [tab, setTab] = useState(
@@ -126,11 +161,17 @@ export default function Reports() {
     district: [],
     sample_type: [],
   });
-  const [filters, setFilters] = useState(emptyFilters);
+  const [filters, setFilters] = useState(() => (
+    isTatTab(localStorage.getItem("mds_reports_tab"))
+      ? { ...emptyFilters, ...recentTatDates() }
+      : emptyFilters
+  ));
   const [items, setItems] = useState([]);
   const [total, setTotal] = useState(0);
   const [stats, setStats] = useState([]);
   const [tat, setTat] = useState({ points: [], summary: {} });
+  const [tatError, setTatError] = useState("");
+  const [tatLoaded, setTatLoaded] = useState(false);
   const [loading, setLoading] = useState(false);
   const [individualSearch, setIndividualSearch] = useState("");
   const [individualItems, setIndividualItems] = useState([]);
@@ -265,6 +306,8 @@ export default function Reports() {
         });
         setStats(response.data.items || []);
       } else {
+        setTatError("");
+        setTatLoaded(false);
         const response = await api.get("/reports/tat", {
           params: {
             date_from: filters.date_from || undefined,
@@ -282,12 +325,21 @@ export default function Reports() {
                 : undefined,
           },
         });
-        setTat(response.data || { points: [], summary: {} });
+        const result = response.data || { points: [], summary: {} };
+        if (!Array.isArray(result.points)) {
+          throw new Error("Unexpected TAT data returned. Refresh and try again.");
+        }
+        setTat(result);
+        setTatLoaded(true);
       }
     } catch (error) {
-      toast.error(
-        error?.response?.data?.detail || error?.message || "Failed to run report"
-      );
+      const message = error?.response?.data?.detail || error?.message || "Failed to run report";
+      if (isTatTab(tab)) {
+        setTatError(typeof message === "string" ? message : "Unable to retrieve TAT data");
+        setTatLoaded(false);
+        setTat({ points: [], not_done: [], summary: {} });
+      }
+      toast.error(typeof message === "string" ? message : "Failed to run report");
     } finally {
       setLoading(false);
     }
@@ -298,6 +350,11 @@ export default function Reports() {
     // They load only after the user clicks Apply, which prevents a large
     // network request simply by opening the tab.
     if (tab === "district" || tab === "filtered") {
+      setLoading(false);
+      return;
+    }
+    if (isTatTab(tab) && !filters.date_from && !filters.date_to) {
+      setTatLoaded(false);
       setLoading(false);
       return;
     }
@@ -499,7 +556,18 @@ export default function Reports() {
           <Button
             key={value}
             variant={tab === value ? "default" : "outline"}
-            onClick={() => setTab(value)}
+            onClick={() => {
+              if (isTatTab(value) && !isTatTab(tab)) {
+                setFilters(current => (
+                  current.date_from || current.date_to
+                    ? current
+                    : { ...current, ...recentTatDates() }
+                ));
+                setTatLoaded(false);
+                setTatError("");
+              }
+              setTab(value);
+            }}
             className={tab === value ? "bg-blue-600" : ""}
           >
             {label}
@@ -575,7 +643,28 @@ export default function Reports() {
           />
 
           {loading ? (
-            <Card className="p-10 text-center">Loading…</Card>
+            <Card className="p-10 text-center">
+              <span className="font-medium">Loading…</span>
+              {isTatTab(tab) && <p className="mt-2 text-sm text-slate-600">
+                Retrieving completed test results for the selected dates.
+              </p>}
+            </Card>
+          ) : isTatTab(tab) && tatError ? (
+            <Card className="p-6 space-y-2">
+              <p className="font-semibold text-red-700">Unable to load the TAT report</p>
+              <p className="text-sm">{tatError}</p>
+              <p className="text-sm text-slate-600">Try a shorter date range and click Apply. No records have been changed.</p>
+              <Button type="button" onClick={run}>Retry</Button>
+            </Card>
+          ) : isTatTab(tab) && !tatLoaded ? (
+            <Card className="p-6 space-y-2">
+              <p className="font-medium">Choose a period for the TAT report</p>
+              <p className="text-sm text-slate-600">
+                For faster loading, TAT reports start with the most recent 90 days.
+                To review another period, change the dates above and click Apply.
+              </p>
+              <Button type="button" onClick={run}>Generate TAT report</Button>
+            </Card>
           ) : tab === "district" ? (
             <DistrictPreview
               items={items}
@@ -605,6 +694,7 @@ export default function Reports() {
           ) : tab === "statistics" ? (
             <Statistics items={stats} onExportExcel={exportStatisticsExcel} />
           ) : tab === "tat_report" ? (
+            <TatErrorBoundary key={tab}>
             <TatReport
               filters={filters}
               data={tat}
@@ -616,8 +706,11 @@ export default function Reports() {
               }
               datasets={datasets}
             />
+            </TatErrorBoundary>
           ) : (
-            <TatGraphs data={tat} filters={filters} datasets={datasets} thresholds={tatThresholds} dateBasis={tatDateBasis} />
+            <TatErrorBoundary key={tab}>
+              <TatGraphs data={tat} filters={filters} datasets={datasets} thresholds={tatThresholds} dateBasis={tatDateBasis} />
+            </TatErrorBoundary>
           )}
         </>
       )}
