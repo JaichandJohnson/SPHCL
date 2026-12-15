@@ -625,6 +625,8 @@ export default function Reports() {
             tab={tab}
             filters={filters}
             setFilters={setFilters}
+            tatDateBasis={tatDateBasis}
+            setTatDateBasis={setTatDateBasis}
             datasets={datasets}
             availableTests={availableTests}
             opts={opts}
@@ -1121,6 +1123,8 @@ function FilterCard({
   tab,
   filters,
   setFilters,
+  tatDateBasis,
+  setTatDateBasis,
   datasets,
   availableTests,
   opts,
