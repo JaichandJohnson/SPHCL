@@ -10,6 +10,7 @@ import io
 import logging
 import uuid
 import re
+from difflib import SequenceMatcher
 import httpx
 from google.oauth2 import id_token
 from google.auth.transport import requests as google_requests
@@ -20,7 +21,7 @@ from typing import List, Optional, Dict, Any
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 from admin_backdate_rules import AdminBackdateError, validate_admin_backdate_override, preserves_authorized_backdated_registration, preserves_registration_identity
-from institution_names import canonical_institution, institution_key, CANONICAL_NAMES, matching_canonical_institutions
+from institution_names import canonical_institution, institution_key, CANONICAL_NAMES, matching_canonical_institutions, is_known_institution
 from backup_service import register_backup, perform_backup
 from sample_removal_rules import SampleRemovalError, plan_registered_sample_removal
 from smo_report import aggregate as aggregate_smo, month_bounds as smo_month_bounds
@@ -1928,6 +1929,141 @@ async def list_institutions(search: Optional[str] = None, user=Depends(get_curre
     )[:100]
 
 
+
+# ---------- Institution Master: nonblocking entry, controlled approval ----------
+class InstitutionReviewPayload(BaseModel):
+    action: str  # approve or merge
+    target: Optional[str] = None
+    reason: str = ""
+
+async def _register_institution(name: str, user: dict):
+    """New names are usable immediately but await admin approval."""
+    name = canonical_institution(name)
+    if not name:
+        return
+    lower = name.casefold()
+    existing = await db.institutions.find_one({
+        "$or": [{"value_lower": lower}, {"aliases": name}]
+    })
+    if existing:
+        return
+    try:
+        await db.institutions.update_one(
+            {"value_lower": lower},
+            {"$setOnInsert": {
+                "value": name, "value_lower": lower, "aliases": [],
+                "status": "approved" if is_known_institution(name) else "pending",
+                "created_at": now_iso(), "created_by": user.get("user_id", ""),
+            }},
+            upsert=True,
+        )
+    except Exception:
+        # Never fail a completed patient registration because another worker
+        # registered the same institution concurrently.
+        logging.getLogger(__name__).exception("Institution suggestion insert failed")
+
+@api_router.get("/institutions/pending-count")
+async def institution_pending_count(user=Depends(get_current_user)):
+    return {"pending": await db.institutions.count_documents({"status": "pending"})}
+
+@api_router.get("/institutions/master")
+async def institution_master(user=Depends(require_master_access)):
+    # Include names used in historical records even without a master row.
+    counts = await db.records.aggregate([
+        {"$match": {"requesting_institution": {"$exists": True, "$nin": [None, ""]}}},
+        {"$group": {"_id": "$requesting_institution", "count": {"$sum": 1}}},
+    ]).to_list(length=100000)
+    by_name = {str(row["_id"]): row["count"] for row in counts}
+    docs = await db.institutions.find({}, {"_id": 0}).to_list(length=100000)
+    seen = {institution_key(d.get("value")) for d in docs}
+    for name in by_name:
+        if institution_key(name) not in seen:
+            docs.append({"value": name, "status": "unregistered", "aliases": []})
+            seen.add(institution_key(name))
+    names = [d.get("value", "") for d in docs if d.get("value")]
+    result = []
+    for entry in docs:
+        name = entry.get("value") or ""
+        if not name:
+            continue
+        key = institution_key(name)
+        suggestions = sorted(
+            [(other, SequenceMatcher(None, key, institution_key(other)).ratio())
+             for other in names if other != name
+             and (len(set(key.split()) & set(institution_key(other).split())) >= 1
+                  or SequenceMatcher(None, key, institution_key(other)).ratio() >= 0.85)],
+            key=lambda item: (-item[1], item[0])
+        )
+        result.append({
+            "value": name, "status": entry.get("status") or "approved",
+            "patient_count": sum(n for raw, n in by_name.items()
+                                 if institution_key(raw) == key),
+            "aliases": entry.get("aliases") or [],
+            "suggestions": [{"value": candidate, "similarity": round(ratio, 2)}
+                            for candidate, ratio in suggestions[:3] if ratio >= 0.68],
+        })
+    return {"items": sorted(result, key=lambda row: (row["status"] != "pending", row["value"].casefold())),
+            "pending": sum(row["status"] == "pending" for row in result)}
+
+@api_router.post("/institutions/review/{institution_name:path}")
+async def review_institution(institution_name: str, payload: InstitutionReviewPayload,
+                             user=Depends(require_master_access)):
+    source = await db.institutions.find_one({"value_lower": institution_name.casefold()})
+    if not source:
+        raise HTTPException(status_code=404, detail="Institution not found in master")
+    if payload.action not in {"approve", "merge"}:
+        raise HTTPException(status_code=422, detail="Action must be approve or merge")
+    if payload.action == "approve":
+        await db.institutions.update_one(
+            {"_id": source["_id"]},
+            {"$set": {"status": "approved", "reviewed_at": now_iso(),
+                      "reviewed_by": user.get("user_id", "")}},
+        )
+        await db.institution_audit.insert_one({
+            "action": "approve", "source": source["value"], "at": now_iso(),
+            "user_id": user.get("user_id", ""), "reason": payload.reason,
+        })
+        return {"ok": True, "updated": 0}
+    target_name = str(payload.target or "").strip()
+    target = await db.institutions.find_one({"value_lower": target_name.casefold()})
+    if not target or (target.get("status") == "pending"):
+        raise HTTPException(status_code=422, detail="Select an approved target institution")
+    if target["_id"] == source["_id"]:
+        raise HTTPException(status_code=422, detail="Source and target must differ")
+    if not payload.reason.strip():
+        raise HTTPException(status_code=422, detail="Reason is required for a merge")
+    old_name, new_name = source["value"], target["value"]
+    # Durable audit + per-record pre-change snapshot before any record is updated.
+    snapshot = await db.records.find(
+        {"requesting_institution": old_name}, {"_id": 1, "id": 1, "requesting_institution": 1}
+    ).to_list(length=100000)
+    audit_id = str(uuid.uuid4())
+    await db.institution_audit.insert_one({
+        "audit_id": audit_id, "action": "merge_started",
+        "source": old_name, "target": new_name, "at": now_iso(),
+        "user_id": user.get("user_id", ""), "reason": payload.reason,
+        "record_count": len(snapshot),
+    })
+    if snapshot:
+        await db.institution_merge_backups.insert_many([
+            {"audit_id": audit_id, "record_object_id": row["_id"],
+             "record_id": row.get("id"), "original_institution": old_name}
+            for row in snapshot
+        ])
+    changed = await db.records.update_many(
+        {"requesting_institution": old_name}, {"$set": {"requesting_institution": new_name}}
+    )
+    await db.institutions.update_one(
+        {"_id": target["_id"]}, {"$addToSet": {"aliases": {"$each": [old_name, *(source.get("aliases") or [])]}}}
+    )
+    await db.institutions.delete_one({"_id": source["_id"]})
+    await db.institution_audit.insert_one({
+        "audit_id": audit_id, "action": "merge_completed",
+        "source": old_name, "target": new_name, "at": now_iso(),
+        "user_id": user.get("user_id", ""), "records_updated": changed.modified_count,
+    })
+    return {"ok": True, "updated": changed.modified_count}
+
 # ---------- Configurable test reference information ----------
 class TestReferencePayload(BaseModel):
     dataset: str
@@ -2279,11 +2415,7 @@ async def create_record(
 
     institution = canonical_institution(payload.requesting_institution)
     if institution:
-        await db.institutions.update_one(
-            {"value_lower": institution.casefold()},
-            {"$set": {"value": institution, "value_lower": institution.casefold(), "updated_at": now_iso()}},
-            upsert=True,
-        )
+        await _register_institution(institution, user)
     return rec
 
 
@@ -2854,11 +2986,7 @@ async def update_record(rid: str, payload: LabRecordUpdate, user=Depends(get_cur
 
     institution = canonical_institution(update.get("requesting_institution"))
     if institution:
-        await db.institutions.update_one(
-            {"value_lower": institution.casefold()},
-            {"$set": {"value": institution, "value_lower": institution.casefold(), "updated_at": now_iso()}},
-            upsert=True,
-        )
+        await _register_institution(institution, user)
     return _serialize_record(await db.records.find_one({"id": rid}, {"_id": 0}))
 
 
