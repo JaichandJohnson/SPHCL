@@ -1956,17 +1956,21 @@ async def _resolve_institution(name: str) -> str:
 
 
 async def _register_institution(name: str, user: dict):
-    """New names are usable immediately but await admin approval."""
+    """New names are usable immediately but await admin approval.
+
+    The master suggestion list is supplementary; failure here must never make
+    an already-inserted patient registration appear to have failed.
+    """
     name = canonical_institution(name)
     if not name:
         return
-    lower = name.casefold()
-    existing = await db.institutions.find_one({
-        "$or": [{"value_lower": lower}, {"aliases": name}]
-    })
-    if existing:
-        return
     try:
+        lower = name.casefold()
+        existing = await db.institutions.find_one({
+            "$or": [{"value_lower": lower}, {"aliases": name}]
+        })
+        if existing:
+            return
         await db.institutions.update_one(
             {"value_lower": lower},
             {"$setOnInsert": {
@@ -1977,9 +1981,8 @@ async def _register_institution(name: str, user: dict):
             upsert=True,
         )
     except Exception:
-        # Never fail a completed patient registration because another worker
-        # registered the same institution concurrently.
-        logging.getLogger(__name__).exception("Institution suggestion insert failed")
+        logging.getLogger(__name__).exception("Institution suggestion update failed")
+
 
 @api_router.get("/institutions/pending-count")
 async def institution_pending_count(user=Depends(get_current_user)):
