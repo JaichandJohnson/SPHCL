@@ -1921,9 +1921,7 @@ async def list_institutions(search: Optional[str] = None, user=Depends(get_curre
     candidates.extend(CANONICAL_NAMES)
     if search:
         needle = institution_key(search)
-        candidates = [
-            name for name in candidates if needle in institution_key(name)
-        ]
+        # The DB query already matches saved aliases; retain the approved target name.
         # Old aliases must still suggest the canonical name after master cleanup.
         candidates.extend(matching_canonical_institutions(search))
     return sorted(
@@ -2070,6 +2068,10 @@ async def review_institution(institution_name: str, payload: InstitutionReviewPa
     if not payload.reason.strip():
         raise HTTPException(status_code=422, detail="Reason is required for a merge")
     old_name, new_name = source["value"], target["value"]
+    if (canonical_institution(old_name) in CANONICAL_NAMES
+            and canonical_institution(new_name) in CANONICAL_NAMES
+            and canonical_institution(old_name) != canonical_institution(new_name)):
+        raise HTTPException(status_code=409, detail="Distinct confirmed hospitals cannot be merged")
     # Durable audit + per-record pre-change snapshot before any record is updated.
     snapshot = await db.records.find(
         {"requesting_institution": old_name}, {"_id": 1, "id": 1, "requesting_institution": 1}
