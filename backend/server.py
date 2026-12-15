@@ -2068,6 +2068,98 @@ async def institution_master(user=Depends(require_master_access)):
     }
 
 
+class InstitutionVariationPayload(BaseModel):
+    source_name: str = Field(min_length=1, max_length=250)
+    target_name: str = Field(min_length=1, max_length=250)
+    reason: str = Field(min_length=3, max_length=500)
+
+
+@api_router.post("/institutions/standardize-variation")
+async def standardize_institution_variation(
+    payload: InstitutionVariationPayload, user=Depends(require_master_access),
+):
+    """Correct a reviewed raw spelling, never infer a merge from fuzzy similarity.
+
+    The reconciliation engine must already identify this *exact raw name* as
+    belonging uniquely to the requested master. Patient data is not altered
+    until the administrator has explicitly chosen this variation and target.
+    """
+    source_name, target_name = payload.source_name, payload.target_name
+    if source_name == target_name:
+        raise HTTPException(status_code=422, detail="Source already uses the master institution name")
+    master = await db.institutions.find_one({"value": target_name})
+    if not master or master.get("status") == "pending":
+        raise HTTPException(status_code=422, detail="Choose an existing approved institution as target")
+
+    usage, _ = await _institution_usage_snapshot()
+    if not usage["matched"]:
+        raise HTTPException(status_code=409, detail="Record-count reconciliation failed; no data changed")
+    target_usage = next(
+        (row for row in usage["master"] if row["value"] == target_name), None,
+    )
+    source_variation = next(
+        (row for row in (target_usage or {}).get("variations", [])
+         if row["name"] == source_name), None,
+    )
+    if not source_variation or source_variation["count"] < 1:
+        raise HTTPException(
+            status_code=409,
+            detail="Variation is no longer uniquely associated with this master. Refresh and review before continuing",
+        )
+    if source_variation["count"] >= 100000:
+        raise HTTPException(status_code=409, detail="Too many records for a single reviewed correction")
+
+    # Verify the exact set of records before changing their original spelling.
+    snapshot = await db.records.find(
+        {"requesting_institution": source_name},
+        {"_id": 1, "id": 1, "requesting_institution": 1},
+    ).to_list(length=100000)
+    if len(snapshot) != source_variation["count"]:
+        raise HTTPException(status_code=409, detail="Patient records changed; refresh and review again")
+
+    audit_id = str(uuid.uuid4())
+    await db.institution_audit.insert_one({
+        "audit_id": audit_id, "action": "variation_standardize_started",
+        "source": source_name, "target": target_name, "at": now_iso(),
+        "user_id": user.get("user_id", ""), "reason": payload.reason,
+        "record_count": len(snapshot),
+    })
+    await db.institution_merge_backups.insert_many([
+        {"audit_id": audit_id, "record_object_id": row["_id"],
+         "record_id": row.get("id"), "original_institution": source_name}
+        for row in snapshot
+    ])
+
+    # Only update the verified records that still carry the original name.
+    changed = await db.records.update_many(
+        {"_id": {"$in": [row["_id"] for row in snapshot]},
+         "requesting_institution": source_name},
+        {"$set": {"requesting_institution": target_name}},
+    )
+    if changed.modified_count:
+        await db.institutions.update_one(
+            {"_id": master["_id"]},
+            {"$addToSet": {
+                "aliases": source_name,
+                "alias_keys": institution_key(source_name),
+            }},
+        )
+    await db.institution_audit.insert_one({
+        "audit_id": audit_id, "action": "variation_standardize_completed",
+        "source": source_name, "target": target_name, "at": now_iso(),
+        "user_id": user.get("user_id", ""),
+        "records_updated": changed.modified_count,
+        "records_skipped": len(snapshot) - changed.modified_count,
+    })
+    if changed.modified_count != len(snapshot):
+        return {
+            "ok": False, "updated": changed.modified_count,
+            "skipped": len(snapshot) - changed.modified_count,
+            "message": "Some records changed concurrently. Refresh and review remaining variations",
+        }
+    return {"ok": True, "updated": changed.modified_count, "skipped": 0}
+
+
 class InstitutionRenamePayload(BaseModel):
     new_name: str = Field(min_length=2, max_length=200)
     reason: str = Field(default="", max_length=500)
