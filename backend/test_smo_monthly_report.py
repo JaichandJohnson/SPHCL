@@ -391,5 +391,27 @@ class SMOReportTests(unittest.TestCase):
             aggregate(None, [], date_from="2026-12-31", date_to="2026-01-01")
 
 
+    def test_custom_date_range_includes_both_endpoints(self):
+        records = [
+            {"id": "a", "date": "2026-01-01", "samples": [{"id": "sa", "dataset": "routine",
+             "tests": [{"test": "Leptospira PCR", "result1": "Positive", "result_date": "2026-01-01"}]}]},
+            {"id": "b", "date": "2026-07-01", "samples": [{"id": "sb", "dataset": "routine",
+             "tests": [{"test": "Leptospira PCR", "result1": "Negative", "result_date": "2026-07-01"}]}]},
+            {"id": "c", "date": "2026-12-31", "samples": [{"id": "sc", "dataset": "routine",
+             "tests": [{"test": "Leptospira PCR", "result1": "Negative", "result_date": "2026-12-31"}]}]},
+            {"id": "d", "date": "2027-01-01", "samples": [{"id": "sd", "dataset": "routine",
+             "tests": [{"test": "Leptospira PCR", "result1": "Negative", "result_date": "2027-01-01"}]}]},
+        ]
+        report = aggregate("2026-01", records, date_from="2026-01-01", date_to="2026-12-31")
+        self.assertEqual(report["total_completed_tests"], 3)
+        pcr = next(s for s in report["sections"] if s["id"] == "pcr1")
+        lepto = next(row for row in pcr["rows"] if row["name"] == "Leptospira")
+        self.assertEqual((lepto["completed"], lepto["positive"]), (3, 1))
+
+    def test_custom_date_range_rejects_reverse_dates(self):
+        with self.assertRaises(ValueError):
+            aggregate("2026-01", [], date_from="2026-12-31", date_to="2026-01-01")
+
+
 if __name__=="__main__":
     unittest.main()
