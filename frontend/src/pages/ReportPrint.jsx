@@ -1,3 +1,4 @@
+import { displayAge, ageSortValue } from "@/lib/age";
 import React, { useEffect, useMemo, useState } from "react";
 import { flushSync } from "react-dom";
 import { api } from "@/lib/api";
@@ -41,16 +42,7 @@ const reportDate = (record) => {
   return dates.sort().at(-1) || record.date;
 };
 
-const displayAge = (record) => {
-  const years = record.age_years ?? record.age;
-  const months = record.age_months;
-  const days = record.age_days;
-  const parts = [];
-  if (years !== null && years !== undefined && years !== "") parts.push(`${years}y`);
-  if (months !== null && months !== undefined && months !== "") parts.push(`${months}m`);
-  if (days !== null && days !== undefined && days !== "") parts.push(`${days}d`);
-  return parts.length ? parts.join(" ") : "—";
-};
+
 
 const completedSamples = (record) =>
   (record.samples || [])
