@@ -45,6 +45,22 @@ class InstitutionReconciliationTests(unittest.TestCase):
             + report["ambiguous_records"], 7
         )
 
+    def test_case_only_variants_are_reported_as_separate_reviewable_raw_names(self):
+        report = reconcile_institution_counts(
+            [{"_id": "GH PATHANAMTHITTA", "count": 15},
+             {"_id": "GH Pathanamthitta", "count": 14}],
+            [{"value": "GH PATHANAMTHITTA", "status": "approved"}],
+            total_records=29,
+        )
+        self.assertTrue(report["matched"])
+        self.assertEqual(report["master_linked_records"], 29)
+        master = report["master"][0]
+        self.assertEqual(master["exact_count"], 15)
+        self.assertEqual(master["variation_count"], 14)
+        self.assertEqual(master["variations"], [{
+            "name": "GH Pathanamthitta", "count": 14,
+        }])
+
     def test_deleted_registration_does_not_count_but_master_may_remain(self):
         report = reconcile_institution_counts([], [{"value": "Previously Used"}], total_records=0)
         self.assertTrue(report["matched"])
