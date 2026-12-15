@@ -21,16 +21,15 @@ INK=RGBColor(38,55,74)
 
 def table_columns(section):
     if section["id"] == "mr":
-        return [("District", "name"), ("Patients tested", "completed"),
-                ("Positive patients", "positive"), ("Measles-positive patients", "measles"),
-                ("Rubella-positive patients", "rubella")]
+        return [("District", "name"), ("Cases tested", "completed"),
+                ("Positive cases", "positive"), ("Measles-positive cases", "measles"),
+                ("Rubella-positive cases", "rubella")]
     if section["kind"] == "test":
         return [("Test", "name"), ("Tests completed", "completed"),
                 ("Positives", "positive"), ("Remarks", "remarks")]
-    patient_section = section["id"] in {"pertussis", "rabies"}
     return [("Hospital" if section["kind"] == "hospital" else "District", "name"),
-            ("Patients tested" if patient_section else "Tests completed", "completed"),
-            ("Positive patients" if patient_section else "Positive tests", "positive"),
+            ("Cases tested", "completed"),
+            ("Positive cases", "positive"),
             ("Remarks", "remarks")]
 
 
