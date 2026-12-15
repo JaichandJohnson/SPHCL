@@ -2129,7 +2129,7 @@ function MonthlySummary({data, dateFrom, dateTo, setDateFrom, setDateTo, dataset
       <label className="text-sm">From <Input type="date" value={dateFrom} onChange={e=>setDateFrom(e.target.value)} /></label>
       <label className="text-sm">To <Input type="date" value={dateTo} onChange={e=>setDateTo(e.target.value)} /></label>
       <Button type="button" variant="outline" onClick={()=>{ const year = new Date().getFullYear();setDateFrom(`${year}-01-01`);setDateTo(`${year}-12-31`);}}>Current year</Button>
-      <Button type="button" variant="outline" onClick={()=>{const now = new Date(); const year=now.getFullYear();const month=String(now.getMonth()+1).padStart(2,"0");setDateFrom(`${year}-${month}-01`);setDateTo(new Date(year,now.getMonth()+1,0).toLocaleDateString("en-CA"));}}>Current month</Button>
+      <Button type="button" variant="outline" onClick={()=>{const now = new Date(); const year=now.getFullYear();const month=String(now.getMonth()+1).padStart(2,"0");setDateFrom(`${year}-${month}-01`);setDateTo(`${year}-${month}-${String(new Date(year, now.getMonth()+1, 0).getDate()).padStart(2,"0")}`);}}>Current month</Button>
       <Button type="button" variant="outline" onClick={()=>setSelected(datasets.map(d=>d.key))}>Select all</Button>
       <Button type="button" variant="outline" onClick={()=>setSelected([])}>Clear all</Button>
       <Button disabled={loading||!valid||!selected.length} onClick={run}>{loading?"Loading…":"Generate statistics"}</Button>
