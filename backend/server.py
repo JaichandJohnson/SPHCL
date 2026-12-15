@@ -4206,7 +4206,7 @@ async def smo_monthly_report_export(
                   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     return StreamingResponse(
         content, media_type=media_type,
-        headers={"Content-Disposition": f'attachment; filename="MDS_SMO_Statistics_{data['date_from']}_{data['date_to']}.{format}"'},
+        headers={"Content-Disposition": f"attachment; filename=MDS_SMO_Statistics_{data['date_from']}_{data['date_to']}.{format}"},
     )
 
 
