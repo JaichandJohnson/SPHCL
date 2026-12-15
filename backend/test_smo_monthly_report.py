@@ -46,7 +46,7 @@ class SMOReportTests(unittest.TestCase):
         mr=next(x for x in result["sections"] if x["id"]=="mr")["rows"][0]
         self.assertEqual((mr["completed"],mr["positive"],mr["measles"],mr["rubella"],mr["samples"]),(1,1,1,0,1))
         fla=next(x for x in result["sections"] if x["id"]=="fla")["rows"][0]
-        self.assertEqual((fla["completed"],fla["positive"],fla["samples"]),(2,1,1))
+        self.assertEqual((fla["completed"],fla["positive"],fla["samples"]),(1,1,1))
         self.assertIn("Acanthamoeba",fla["remarks"])
 
     def test_panel_completes_only_when_all_components_have_results(self):
@@ -412,6 +412,30 @@ class SMOReportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             aggregate("2026-01", [], date_from="2026-12-31", date_to="2026-01-01")
 
+
+    def test_all_six_surveillance_datasets_count_cases_once(self):
+        datasets = ["diphtheria", "pertussis", "mr_surveillance",
+                    "fla", "rabies", "typhoid_surveillance"]
+        records = []
+        for index, dataset in enumerate(datasets):
+            records.append({
+                "id": f"case_{index}", "date": "2026-12-03",
+                "district": "Kollam", "requesting_institution": "Test Hospital",
+                "samples": [{"id": f"sample_{index}", "dataset": dataset,
+                             "tests": [
+                                 {"id": f"a_{index}", "test": "PCR 1",
+                                  "result1": "Positive", "result_date": "2026-12-06"},
+                                 {"id": f"b_{index}", "test": "PCR 2",
+                                  "result1": "Negative", "result_date": "2026-12-07"},
+                             ]}],
+            })
+        report = aggregate("2026-12", records)
+        sections = {s["dataset"]: s for s in report["sections"]
+                    if s.get("dataset") in datasets}
+        for dataset in datasets:
+            self.assertEqual(sections[dataset]["total"], 1, dataset)
+            self.assertEqual(sections[dataset]["positives"], 1, dataset)
+        self.assertEqual(report["total_completed_tests"], 12)
 
 if __name__=="__main__":
     unittest.main()
