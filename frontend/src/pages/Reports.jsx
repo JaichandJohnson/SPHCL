@@ -1816,175 +1816,84 @@ const tatMeta = (filters, datasets) => ({
   "Date from": filters.date_from || "All", "Date to": filters.date_to || "All",
 });
 
-function Tat({ data, filters, datasets }) {
-  const points = data.points || [];
-  const summary = data.summary || {};
-  const width = 900;
-  const height = 360;
-  const padding = 65;
-  const maximum = Math.max(
-    1,
-    ...points.filter((point) => Number.isFinite(Number(point.tat_days)) && point.tat_days !== null && point.tat_days !== "").map((point) => Number(point.tat_days))
-  );
-  const usableWidth = width - 2 * padding;
-  const usableHeight = height - 2 * padding;
-  const validPoints = points.filter((point) => point.tat_days !== null && point.tat_days !== "" && Number.isFinite(Number(point.tat_days)))
-    .sort((a, b) => String(a.result_date || a.date || "").localeCompare(String(b.result_date || b.date || "")));
-  const plot = validPoints.map((point, index) => ({
-    ...point,
-    x:
-      padding +
-      (validPoints.length <= 1
-        ? usableWidth / 2
-        : (index / (validPoints.length - 1)) * usableWidth),
-    y:
-      padding +
-      usableHeight -
-      (Number(point.tat_days) / maximum) * usableHeight,
+// Each test and panel has its own chronological graph; no cross-test joins.
+const TAT_GRAPH_WIDTH = 930;
+const TAT_GRAPH_HEIGHT = 370;
+const TAT_GRAPH_PAD = {left: 70, right: 30, top: 38, bottom: 72};
+
+function TatSingleGraph({ group, index }) {
+  const width = TAT_GRAPH_WIDTH, height = TAT_GRAPH_HEIGHT;
+  const left = TAT_GRAPH_PAD.left, top = TAT_GRAPH_PAD.top;
+  const usableWidth = width - left - TAT_GRAPH_PAD.right;
+  const usableHeight = height - top - TAT_GRAPH_PAD.bottom;
+  const points = group.points;
+  const maximum = Math.max(1, ...points.map(p => Number(p.tat_days)));
+  const count = points.length;
+  const pos = points.map((p, i) => ({
+    ...p, x: left + (count <= 1 ? usableWidth / 2 : (i / (count - 1)) * usableWidth),
+    y: top + usableHeight - Number(p.tat_days) / maximum * usableHeight,
   }));
+  const labels = pos.filter((_, i) => i % Math.max(1, Math.ceil(count / 8)) === 0 || i === count - 1);
+  const average = count ? (points.reduce((n,p)=>n+Number(p.tat_days),0)/count).toFixed(2) : "—";
+  return <section className="tat-single-graph rounded-lg border bg-white p-3 mb-4" data-tat-graph={index}>
+    <h3 className="mb-1 text-base font-semibold">{group.datasetName} · {group.test} ({group.itemType === "panel" ? "Panel" : "Test"})</h3>
+    <p className="mb-2 text-xs text-slate-600">Completed: {count} · Average: {average} days · Maximum: {maximum} days</p>
+    <svg viewBox={`0 0 ${width} ${height}`} className="block w-full min-w-[650px]" role="img" aria-label={`TAT graph for ${group.test}`}>
+      <line x1={left} y1={top} x2={left} y2={top+usableHeight} stroke="#64748b" />
+      <line x1={left} y1={top+usableHeight} x2={left+usableWidth} y2={top+usableHeight} stroke="#64748b" />
+      {[0,1,2,3,4].map(tick => {
+        const y=top+usableHeight-tick*usableHeight/4;
+        return <g key={tick}><line x1={left} y1={y} x2={left+usableWidth} y2={y} stroke="#cbd5e1" strokeDasharray="3 4"/><text x={left-10} y={y+4} textAnchor="end" fontSize="12" fill="#172b4d">{(maximum*tick/4).toFixed(maximum < 4 ? 1 : 0)}</text></g>;
+      })}
+      <text x={width/2} y={height-14} textAnchor="middle" fontSize="13" fill="#172b4d">Result completion date (DD-MM-YYYY), chronological order</text>
+      <text transform={`translate(18 ${height/2}) rotate(-90)`} textAnchor="middle" fontSize="13" fill="#172b4d">Turnaround time (days)</text>
+      {labels.map((p,i)=><text key={i} x={p.x} y={top+usableHeight+19} textAnchor="middle" fontSize="10" fill="#172b4d">{String(p.result_date||p.date||"").slice(0,10).split("-").reverse().join("-")}</text>)}
+      {pos.map((p,i)=><g key={i}><circle cx={p.x} cy={p.y} r="4" fill="#172b4d"><title>{p.lab_number || "—"} · {p.result_date || "—"} · {p.tat_days} days</title></circle></g>)}
+    </svg>
+  </section>;
+}
 
-  const graphMeta = tatMeta(filters, datasets);
-  const printGraph = () => {
-    const svg = document.getElementById("tat-export-graph");
-    if (!svg) { toast.error("Run the report before exporting the graph"); return; }
-    const printSvg = svg.cloneNode(true);
-    printSvg.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-    printSvg.setAttribute("width", String(width));
-    printSvg.setAttribute("height", String(height));
-    const serialized = new XMLSerializer().serializeToString(printSvg);
-    const summaryRows = Object.entries(summary).map(([key, value]) => `<tr><th>${tatEscape(key)}</th><td>${tatEscape(value)}</td></tr>`).join("");
-    tatPrint("TAT Graph", graphMeta, `<table>${summaryRows}</table><p><b>X-axis:</b> Completed result date / plotted result order &nbsp; <b>Y-axis:</b> Turnaround time (days)</p><br>${serialized}`);
+function Tat({ data, filters, datasets }) {
+  const points = (data.points || []).filter(p => p.tat_days !== null && p.tat_days !== "" && Number.isFinite(Number(p.tat_days)));
+  const summary = data.summary || {};
+  const groups = new Map();
+  for (const point of points) {
+    const key = [point.dataset || "", point.item_type || "test", point.test || "Unknown"].join("::");
+    if (!groups.has(key)) groups.set(key, {
+      key, datasetName: datasets.find(d => d.key === point.dataset)?.name || point.dataset || "Unknown",
+      itemType: point.item_type || "test", test: point.test || "Unknown", points: [],
+    });
+    groups.get(key).points.push(point);
+  }
+  const sorted = [...groups.values()].sort((a,b)=>a.key.localeCompare(b.key));
+  sorted.forEach(group=>group.points.sort((a,b)=>
+    String(a.result_date || a.date || "").localeCompare(String(b.result_date || b.date || "")) ||
+    String(a.lab_number || "").localeCompare(String(b.lab_number || ""),undefined,{numeric:true})
+  ));
+  const printAll = () => {
+    const nodes = [...document.querySelectorAll(".tat-single-graph")];
+    if (!nodes.length) return toast.error("Generate the graph first");
+    const sections = nodes.map(node => {
+      const svg=node.querySelector("svg")?.cloneNode(true);
+      if (!svg) return "";
+      svg.setAttribute("xmlns","http://www.w3.org/2000/svg");
+      svg.setAttribute("width",String(TAT_GRAPH_WIDTH));
+      svg.setAttribute("height",String(TAT_GRAPH_HEIGHT));
+      const title=node.querySelector("h3")?.textContent || "";
+      const detail=node.querySelector("p")?.textContent || "";
+      return `<section style="break-after:page;page-break-after:always"><h2>${tatEscape(title)}</h2><p>${tatEscape(detail)}</p>${new XMLSerializer().serializeToString(svg)}</section>`;
+    }).join("");
+    tatPrint("TAT Graphs — Individual Tests / Panels", tatMeta(filters,datasets), sections);
   };
-  const exportPng = () => {
-    const svg = document.getElementById("tat-export-graph");
-    if (!svg) { toast.error("Run the report before exporting the graph"); return; }
-    const clone = svg.cloneNode(true);
-    clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-    clone.setAttribute("width", String(width)); clone.setAttribute("height", String(height));
-    clone.setAttribute("style", "background:white;color:#172b4d");
-    const blob = new Blob([new XMLSerializer().serializeToString(clone)], {type:"image/svg+xml;charset=utf-8"});
-    const url = URL.createObjectURL(blob);
-    const image = new Image();
-    image.onload = () => {
-      const canvas = document.createElement("canvas"); canvas.width = width * 2; canvas.height = height * 2;
-      const context = canvas.getContext("2d"); context.scale(2,2); context.fillStyle = "white"; context.fillRect(0,0,width,height);
-      context.drawImage(image,0,0,width,height);
-      canvas.toBlob((png) => { if (png) tatDownload(png,"MDS_LIMS_TAT_Graph.png"); else toast.error("PNG export failed"); URL.revokeObjectURL(url); }, "image/png");
-    };
-    image.onerror = () => { URL.revokeObjectURL(url); toast.error("PNG export failed"); };
-    image.src = url;
-  };
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap gap-2">
-        <Button type="button" variant="outline" disabled={!points.length} onClick={printGraph}><Printer size={16} className="mr-2" />Print / PDF</Button>
-        <Button type="button" variant="outline" disabled={!points.length} onClick={exportPng}>Export PNG</Button>
-        <Button type="button" variant="outline" disabled={!points.length} onClick={() => tatCsv([["Dataset","Test / Panel","Type","Completed date","TAT (days)"], ...points.map((p) => [p.dataset,p.test,p.item_type || "test",p.date,p.tat_days])], "MDS_LIMS_TAT_Graph_Data.csv")}>Export data (CSV)</Button>
-      </div>
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-        {[
-          ["Completed", summary.count ?? 0],
-          [
-            "Average",
-            summary.average == null
-              ? "—"
-              : `${summary.average} days`,
-          ],
-          [
-            "Median",
-            summary.median == null
-              ? "—"
-              : `${summary.median} days`,
-          ],
-          [
-            "Minimum",
-            summary.minimum == null
-              ? "—"
-              : `${summary.minimum} days`,
-          ],
-          [
-            "Maximum",
-            summary.maximum == null
-              ? "—"
-              : `${summary.maximum} days`,
-          ],
-        ].map(([label, value]) => (
-          <Card key={label} className="p-4">
-            <div className="text-xs uppercase text-slate-500">
-              {label}
-            </div>
-            <div className="text-xl font-semibold">{value}</div>
-          </Card>
-        ))}
-      </div>
-
-      <Card className="overflow-x-auto p-4">
-        {!points.length ? (
-          <div className="p-10 text-center text-slate-500">
-            No completed tests.
-          </div>
-        ) : (
-          <svg
-            id="tat-export-graph"
-            viewBox={`0 0 ${width} ${height}`}
-            className="w-full min-w-[760px]"
-          >
-            <line
-              x1={padding}
-              y1={height - padding}
-              x2={width - padding}
-              y2={height - padding}
-              stroke="currentColor"
-              opacity=".35"
-            />
-            <line
-              x1={padding}
-              y1={padding}
-              x2={padding}
-              y2={height - padding}
-              stroke="currentColor"
-              opacity=".35"
-            />
-            {[0, 1, 2, 3, 4].map((tick) => {
-              const value = (maximum * tick) / 4;
-              const y = height - padding - (usableHeight * tick) / 4;
-              return <g key={`y-${tick}`}>
-                <line x1={padding} y1={y} x2={width - padding} y2={y} stroke="#cbd5e1" strokeDasharray="3 5" />
-                <text x={padding - 9} y={y + 4} textAnchor="end" fontSize="12" fill="#172b4d">{Number(value.toFixed(2))}</text>
-              </g>;
-            })}
-            <text x={width / 2} y={height - 8} textAnchor="middle" fontSize="13" fill="#172b4d">Result completion date (DD-MM)</text>
-            <text transform={`translate(17 ${height / 2}) rotate(-90)`} textAnchor="middle" fontSize="13" fill="#172b4d">Turnaround time (days)</text>
-            {plot.filter((_, i) => i % Math.max(1, Math.ceil(plot.length / 8)) === 0 || i === plot.length - 1).map((point, i) => <text key={`x-${i}`} x={point.x} y={height - padding + 18} textAnchor="middle" fontSize="10" fill="#172b4d">{String(point.result_date || point.date || '').slice(5, 10).split("-").reverse().join("-")}</text>)}
-            <polyline
-              fill="none"
-              stroke="#172b4d"
-              strokeWidth="1.5"
-              points={plot
-                .map((point) => `${point.x},${point.y}`)
-                .join(" ")}
-            />
-            {plot.map((point, index) => (
-              <g key={index}>
-                <circle
-                  cx={point.x}
-                  cy={point.y}
-                  r="4"
-                  fill="#172b4d"
-                >
-                  <title>
-                    {`${point.test} · ${fmt(
-                      point.date
-                    )} · ${point.tat_days} days`}
-                  </title>
-                </circle>
-              </g>
-            ))}
-          </svg>
-        )}
-      </Card>
+  return <div className="space-y-4">
+    <div className="flex flex-wrap gap-2">
+      <Button type="button" variant="outline" disabled={!sorted.length} onClick={printAll}><Printer size={16} className="mr-2"/>Print / Save as PDF (landscape)</Button>
+      <Button type="button" variant="outline" disabled={!points.length} onClick={()=>tatCsv([["Dataset","Test / Panel","Type","Result completion date","TAT (days)","Lab number"],...points.map(p=>[p.dataset,p.test,p.item_type||"test",p.result_date||"",p.tat_days,p.lab_number||""])],"MDS_LIMS_TAT_Individual_Graph_Data.csv")}>Export data (CSV)</Button>
     </div>
-  );
+    <p className="text-sm text-slate-600">{sorted.length} individual graphs for {summary.count ?? points.length} completed results. Each graph shows a single test or panel, sequentially by dataset and name. X-axis: completion date. Y-axis: TAT in days. Printable on separate A4 landscape pages.</p>
+    {!sorted.length && <Card className="p-10 text-center text-slate-500">No completed tests found for the selected filters.</Card>}
+    {sorted.map((group,index)=><TatSingleGraph key={group.key} group={group} index={index}/>)}
+  </div>;
 }
 
 const Field = ({ label, children }) => (
