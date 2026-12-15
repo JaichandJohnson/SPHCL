@@ -4096,11 +4096,19 @@ class SMORemarksPayload(BaseModel):
     remarks: Dict[str, str] = Field(default_factory=dict)
 
 
-async def _get_smo_monthly_report(month: str):
+async def _get_smo_monthly_report(month: Optional[str] = None,
+                                  date_from: Optional[str] = None,
+                                  date_to: Optional[str] = None):
+    first, last = _statistics_date_range(month, date_from, date_to)
+    # Validate the inclusive range before deriving the exclusive MongoDB bound.
+    from datetime import date as calendar_date
     try:
-        start, end = smo_month_bounds(month)
-    except ValueError as err:
-        raise HTTPException(status_code=422, detail=str(err)) from err
+        first_day, last_day = calendar_date.fromisoformat(first), calendar_date.fromisoformat(last)
+    except (ValueError, TypeError) as error:
+        raise HTTPException(status_code=422, detail="Invalid From or To date") from error
+    if first_day > last_day:
+        raise HTTPException(status_code=422, detail="From date exceeds To date")
+    start, end = first_day.isoformat(), (last_day + timedelta(days=1)).isoformat()
     # The query includes historical registrations completed within this month.
     # Explicit projection avoids loading unrelated personal data for report math.
     query = {"$or": [
@@ -4153,28 +4161,35 @@ async def _get_smo_monthly_report(month: str):
         name = str(key.get("test") or "").strip()
         if dataset in catalogue and name:
             catalogue[dataset].add(name)
-    report = aggregate_smo(month, records, {
+    report = aggregate_smo(month or start[:7], records, {
         dataset: sorted(names) for dataset, names in catalogue.items()
-    })
+    }, date_from=first, date_to=last)
     report["total_registered_records"] = await db.records.count_documents({"date": {"$gte": start, "$lt": end}})
+    report["date_from"] = first
+    report["date_to"] = last
     return report
 
 
 @api_router.get("/reports/smo-monthly")
-async def smo_monthly_report(month: str, user=Depends(get_current_user)):
-    return await _get_smo_monthly_report(month)
+async def smo_monthly_report(month: Optional[str] = None,
+                             date_from: Optional[str] = None,
+                             date_to: Optional[str] = None,
+                             user=Depends(get_current_user)):
+    return await _get_smo_monthly_report(month, date_from, date_to)
 
 
 @api_router.post("/reports/smo-monthly/export")
 async def smo_monthly_report_export(
-    month: str,
     format: str,
     payload: SMORemarksPayload,
+    month: Optional[str] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
     user=Depends(get_current_user),
 ):
     if format not in {"pptx", "xlsx"}:
         raise HTTPException(status_code=422, detail="Use pptx or xlsx format")
-    data = await _get_smo_monthly_report(month)
+    data = await _get_smo_monthly_report(month, date_from, date_to)
     if len(payload.remarks) > 2000:
         raise HTTPException(status_code=422, detail="Too many report remarks")
     for section in data["sections"]:
@@ -4191,7 +4206,7 @@ async def smo_monthly_report_export(
                   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     return StreamingResponse(
         content, media_type=media_type,
-        headers={"Content-Disposition": f'attachment; filename="MDS_SMO_Monthly_{month}.{format}"'},
+        headers={"Content-Disposition": f'attachment; filename="MDS_SMO_Statistics_{data['date_from']}_{data['date_to']}.{format}"'},
     )
 
 
