@@ -209,8 +209,20 @@ def panel_component_only(test, sample):
     )
 
 
-def aggregate(month, records, catalogue=None):
-    start, end = month_bounds(month)
+def aggregate(month, records, catalogue=None, *, date_from=None, date_to=None):
+    # The legacy month remains supported; explicit dates permit annual/custom periods.
+    if date_from is not None or date_to is not None:
+        if not date_from or not date_to:
+            raise ValueError("Both from and to dates are required")
+        try:
+            first, last = date.fromisoformat(date_from), date.fromisoformat(date_to)
+        except (TypeError, ValueError) as error:
+            raise ValueError("Dates must use YYYY-MM-DD") from error
+        if first > last:
+            raise ValueError("From date cannot be after To date")
+        start, end = first.isoformat(), (last + timedelta(days=1)).isoformat()
+    else:
+        start, end = month_bounds(month)
     # Counts are keyed by laboratory dataset: similarly named assays in
     # Routine and Special Serology are never added to the wrong section.
     counts = {(ds, name): {"name": name, "completed": 0, "positive": 0, "remarks": ""}
