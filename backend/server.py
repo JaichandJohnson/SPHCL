@@ -22,6 +22,7 @@ from zoneinfo import ZoneInfo
 from admin_backdate_rules import AdminBackdateError, validate_admin_backdate_override, preserves_authorized_backdated_registration, preserves_registration_identity
 from institution_names import (canonical_institution, institution_key, CANONICAL_NAMES,
     matching_canonical_institutions, is_known_institution, possible_duplicate_institutions)
+from institution_reconciliation import reconcile_institution_counts
 from backup_service import register_backup, perform_backup
 from sample_removal_rules import SampleRemovalError, plan_registered_sample_removal
 from smo_report import aggregate as aggregate_smo, month_bounds as smo_month_bounds
@@ -1999,38 +2000,73 @@ async def _institution_review_counts():
 async def institution_pending_count(user=Depends(require_master_access)):
     return await _institution_review_counts()
 
+async def _institution_usage_snapshot():
+    """Consistent patient-count snapshot; read only, includes blank and missing names."""
+    result = await db.records.aggregate([{"$facet": {
+        "total": [{"$count": "count"}],
+        "by_institution": [{"$group": {
+            "_id": "$requesting_institution", "count": {"$sum": 1}
+        }}],
+    }}]).to_list(length=1)
+    data = result[0] if result else {}
+    total = data.get("total") or []
+    record_total = total[0]["count"] if total else 0
+    masters = await db.institutions.find({}, {"_id": 0}).to_list(length=100000)
+    return reconcile_institution_counts(
+        data.get("by_institution") or [], masters, total_records=record_total
+    ), masters
+
+
+@api_router.get("/institutions/reconciliation")
+async def institution_reconciliation(user=Depends(require_master_access)):
+    """Reconcile all patient records: master-linked + unregistered + ambiguous + unassigned."""
+    report, _ = await _institution_usage_snapshot()
+    return report
+
+
 @api_router.get("/institutions/master")
 async def institution_master(user=Depends(require_master_access)):
-    # Include names used in historical records even without a master row.
-    counts = await db.records.aggregate([
-        {"$match": {"requesting_institution": {"$exists": True, "$nin": [None, ""]}}},
-        {"$group": {"_id": "$requesting_institution", "count": {"$sum": 1}}},
-    ]).to_list(length=100000)
-    by_name = {str(row["_id"]): row["count"] for row in counts}
-    docs = await db.institutions.find({}, {"_id": 0}).to_list(length=100000)
-    seen = {institution_key(d.get("value")) for d in docs}
-    for name in by_name:
-        if institution_key(name) not in seen:
-            docs.append({"value": name, "status": "unregistered", "aliases": []})
-            seen.add(institution_key(name))
+    report, docs = await _institution_usage_snapshot()
+    usage = {row["value"]: row for row in report["master"]}
     names = [d.get("value", "") for d in docs if d.get("value")]
+    names.extend(row["name"] for row in report["unregistered"])
     result = []
     for entry in docs:
         name = entry.get("value") or ""
         if not name:
             continue
-        key = institution_key(name)
-        suggestions = possible_duplicate_institutions(name, names)
+        count = usage.get(name, {})
         result.append({
             "value": name, "status": entry.get("status") or "approved",
-            "patient_count": by_name.get(name, 0),
+            "patient_count": count.get("patient_count", 0),
+            "exact_count": count.get("exact_count", 0),
+            "variation_count": count.get("variation_count", 0),
+            "variations": count.get("variations", []),
             "aliases": entry.get("aliases") or [],
-            "suggestions": suggestions,
+            "suggestions": possible_duplicate_institutions(name, names),
+        })
+    for row in report["unregistered"]:
+        result.append({
+            "value": row["name"], "status": "unregistered",
+            "patient_count": row["count"], "exact_count": row["count"],
+            "variation_count": 0, "variations": [], "aliases": [],
+            "suggestions": possible_duplicate_institutions(row["name"], names),
         })
     pending = sum(row["status"] == "pending" for row in result)
     unregistered = sum(row["status"] == "unregistered" for row in result)
-    return {"items": sorted(result, key=lambda row: (row["status"] not in {"pending", "unregistered"}, row["value"].casefold())),
-            "pending": pending, "unregistered": unregistered, "needs_review": pending + unregistered}
+    return {
+        "items": sorted(result, key=lambda row: (
+            row["status"] not in {"pending", "unregistered"}, row["value"].casefold()
+        )),
+        "pending": pending, "unregistered": unregistered,
+        "needs_review": pending + unregistered + len(report["ambiguous"]),
+        "reconciliation": {k: report[k] for k in (
+            "total_records", "grouped_total", "classified_total", "matched",
+            "master_linked_records", "unregistered_records", "ambiguous_records",
+            "unassigned_records", "unused_master_institutions",
+        )},
+    }
+
 
 class InstitutionRenamePayload(BaseModel):
     new_name: str = Field(min_length=2, max_length=200)
