@@ -4199,6 +4199,7 @@ async def _monthly_summary_data(date_from: str, date_to: str, selected: List[str
     limits = {(d.get("dataset"), d.get("item_type") or "test", d.get("test")): d.get("threshold_days") for d in thresholds}
     def fresh(key):
         return {"dataset": key, "name": names.get(key, key), "received": 0, "completed": 0, "not_done": 0,
+                "tests_performed": 0, "panels_completed": 0,
                 "pending": 0, "rejected": 0, "tat_assessed": 0, "tat_within": 0,
                 "tat_exceeded": 0, "tat_days_sum": 0, "tat_without_threshold": 0}
     rows = {key: fresh(key) for key in sorted(keys)}
@@ -4219,6 +4220,22 @@ async def _monthly_summary_data(date_from: str, date_to: str, selected: List[str
             row = rows[key]
             received = start <= received_date < end
             items = sample.get("tests") or []
+            # Workload: one performed assay for each completed test entry in this period.
+            # Panel components count as performed assays; the panel is separate.
+            for assay in items:
+                name = str(assay.get("test") or "").strip()
+                result_day = str(assay.get("result_date") or "")[:10]
+                state = _statistics_bucket(assay.get("result1"), assay.get("result2"))
+                if not name or not start <= result_day < end or state in {"pending", "not_done"}:
+                    continue
+                row["tests_performed"] += 1
+                detail = tests.setdefault((key, "test", name), {
+                    "dataset": key, "dataset_name": names[key], "item_type": "test",
+                    "test": name, "assigned": 0, "performed_in_period": 0,
+                    "positive": 0, "negative": 0, "indeterminate": 0,
+                    "other": 0, "not_done": 0, "pending": 0,
+                })
+                detail["performed_in_period"] += 1
             panel_defs = _sample_panel_test_names(sample)
             completed_in_month = any(start <= str(t.get("result_date") or "")[:10] < end and _statistics_bucket(t.get("result1"), t.get("result2")) not in {"pending", "not_done"} for t in items)
             not_done_in_month = any(start <= str(t.get("result_date") or "")[:10] < end and _statistics_bucket(t.get("result1"), t.get("result2")) == "not_done" for t in items)
@@ -4253,7 +4270,8 @@ async def _monthly_summary_data(date_from: str, date_to: str, selected: List[str
                 finished = max(dates) if complete else None
                 if received:
                     test_row = tests.setdefault((key, kind, name), {"dataset": key, "dataset_name": names[key],
-                        "item_type": kind, "test": name, "assigned": 0, "positive": 0, "negative": 0,
+                        "item_type": kind, "test": name, "assigned": 0, "performed_in_period": 0,
+                        "positive": 0, "negative": 0,
                         "indeterminate": 0, "other": 0, "not_done": 0, "pending": 0})
                     test_row["assigned"] += 1
                     bucket = (_panel_statistics_bucket(components) if kind == "panel" else
@@ -4261,6 +4279,15 @@ async def _monthly_summary_data(date_from: str, date_to: str, selected: List[str
                     test_row[bucket if bucket in test_row else "pending"] += 1
                 if not finished or not start <= finished < end:
                     continue
+                if kind == "panel":
+                    row["panels_completed"] += 1
+                    detail = tests.setdefault((key, "panel", name), {
+                        "dataset": key, "dataset_name": names[key], "item_type": "panel",
+                        "test": name, "assigned": 0, "performed_in_period": 0,
+                        "positive": 0, "negative": 0, "indeterminate": 0,
+                        "other": 0, "not_done": 0, "pending": 0,
+                    })
+                    detail["performed_in_period"] += 1
                 tat = _tat_days(received_date, finished)
                 if tat is None or tat < 0:
                     continue
@@ -4281,7 +4308,8 @@ async def _monthly_summary_data(date_from: str, date_to: str, selected: List[str
     totals = fresh("all")
     totals["name"] = "Total (selected datasets)"
     for row in rows.values():
-        for field in ("received", "completed", "not_done", "pending", "rejected", "tat_assessed", "tat_within",
+        for field in ("received", "completed", "not_done", "tests_performed", "panels_completed",
+                      "pending", "rejected", "tat_assessed", "tat_within",
                       "tat_exceeded", "tat_days_sum", "tat_without_threshold"):
             totals[field] += row[field]
     n = totals["tat_assessed"]
@@ -4441,7 +4469,10 @@ async def monthly_summary_export(month: Optional[str] = None, datasets: Optional
     book = openpyxl.Workbook()
     book.remove(book.active)
     sheets = [("Dataset Summary", data["rows"] + [data["totals"]],
-               [("Dataset", "name"), ("Received", "received"), ("Completed", "completed"),
+               [("Dataset", "name"), ("Received", "received"),
+                ("Tests performed (assays)", "tests_performed"),
+                ("Completed panels (separate)", "panels_completed"),
+                ("Samples with completed result", "completed"),
                 ("Completed — Not Tested", "not_done"), ("Pending*", "pending"), ("Rejected", "rejected"),
                 ("TAT assessed", "tat_assessed"), ("Within TAT", "tat_within"),
                 ("Exceeded TAT", "tat_exceeded"), ("Average TAT (days)", "average_tat_days"),
@@ -4449,7 +4480,8 @@ async def monthly_summary_export(month: Optional[str] = None, datasets: Optional
                 ("Without threshold", "tat_without_threshold")]),
               ("Testing Summary", data["testing"],
                [("Dataset", "dataset_name"), ("Type", "item_type"), ("Test / Panel", "test"),
-                ("Assigned to received samples", "assigned"), ("Positive", "positive"),
+                ("Assigned to received samples", "assigned"),
+                ("Performed in period", "performed_in_period"), ("Positive", "positive"),
                 ("Negative", "negative"), ("Indeterminate", "indeterminate"),
                 ("Other", "other"), ("Not Tested", "not_done"), ("Pending", "pending")])]
     for title, entries, columns in sheets:
@@ -4470,6 +4502,8 @@ async def monthly_summary_export(month: Optional[str] = None, datasets: Optional
         ws.row_dimensions[3].height = 34
     notes = book.create_sheet("Definitions")
     for line in ["Statistics report definitions", "Selected period: " + first + " to " + last,
+                 "Tests performed: each individual assay result completed in this period, including panel components once each.",
+                 "Completed panels are shown separately and NOT added to the assays-performed total.",
                  "Received: sample receipt date in selected period.",
                  "Completed: samples with at least one performed test result dated in selected month (not necessarily all tests completed).",
                  "Completed — Not Tested: samples with a Not Tested result dated in selected month; excluded from performed counts and TAT.",
