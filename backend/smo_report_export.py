@@ -90,6 +90,9 @@ def build_pptx(report):
     _text_box(cover,0.85,2.75,11,0.9,"MONTHLY STATISTICS",
               26,True,WHITE)
     _text_box(cover,0.85,4.05,11,0.7,label,24,True,RGBColor(103,226,228))
+    _text_box(cover,0.85,5.20,11,0.48,
+              f"Records registered during reporting period: {report.get('total_registered_records', 0)}",
+              19,True,WHITE)
     _text_box(cover,0.85,6.65,11,0.5,
               "State Public Health & Clinical Laboratory, Thiruvananthapuram",15,False,WHITE)
     slide_number=1
@@ -153,6 +156,7 @@ def build_xlsx(report):
         ws=wb.add_worksheet(section["id"][:31])
         ws.write(0,0,"Monthly statistics — "+report.get("date_from",report["start"])+" to "+report.get("date_to",report["end_exclusive"]),title)
         ws.write(1,0,section["title"])
+        ws.write(3,0,"Records registered during period: "+str(report.get("total_registered_records", 0)))
         ws.write(2,0,"Results completed: "+report["start"]+" to "+
                  date.fromordinal(date.fromisoformat(report["end_exclusive"]).toordinal()-1).isoformat())
         cols=table_columns(section)
