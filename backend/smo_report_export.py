@@ -78,7 +78,7 @@ def build_pptx(report):
     ppt=Presentation()
     ppt.slide_width=Inches(13.33)
     ppt.slide_height=Inches(7.5)
-    label=date.fromisoformat(report["month"]+"-01").strftime("%B %Y")
+    label=f'{report.get("date_from", report["start"])} to {report.get("date_to", report["end_exclusive"])}'
     start=report["start"]
     inclusive=date.fromisoformat(report["end_exclusive"]).toordinal()-1
     end=date.fromordinal(inclusive).isoformat()
@@ -87,7 +87,7 @@ def build_pptx(report):
     bg.solid(); bg.fore_color.rgb=NAVY
     _text_box(cover,0.85,1.50,11,1.0,"MDS and VPD Surveillance Section",
               32,True,WHITE)
-    _text_box(cover,0.85,2.75,11,0.9,"SMO MONTHLY LABORATORY REPORT",
+    _text_box(cover,0.85,2.75,11,0.9,"MONTHLY STATISTICS",
               26,True,WHITE)
     _text_box(cover,0.85,4.05,11,0.7,label,24,True,RGBColor(103,226,228))
     _text_box(cover,0.85,6.65,11,0.5,
@@ -151,7 +151,7 @@ def build_xlsx(report):
     number=wb.add_format({"num_format":"0"})
     for section in report["sections"]:
         ws=wb.add_worksheet(section["id"][:31])
-        ws.write(0,0,"SMO Monthly Report — "+report["month"],title)
+        ws.write(0,0,"Monthly statistics — "+report.get("date_from",report["start"])+" to "+report.get("date_to",report["end_exclusive"]),title)
         ws.write(1,0,section["title"])
         ws.write(2,0,"Results completed: "+report["start"]+" to "+
                  date.fromordinal(date.fromisoformat(report["end_exclusive"]).toordinal()-1).isoformat())
