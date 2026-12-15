@@ -1,3 +1,4 @@
+import { displayAge, ageSortValue } from "@/lib/age";
 import React, { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
@@ -32,16 +33,7 @@ const fmt = (value) => {
     : value;
 };
 
-const displayAge = (record) => {
-  const years = record.age_years ?? record.age;
-  const months = record.age_months;
-  const days = record.age_days;
-  const parts = [];
-  if (years !== null && years !== undefined && years !== "") parts.push(`${years}y`);
-  if (months !== null && months !== undefined && months !== "") parts.push(`${months}m`);
-  if (days !== null && days !== undefined && days !== "") parts.push(`${days}d`);
-  return parts.length ? parts.join(" ") : "—";
-};
+
 
 const emptyFilters = {
   dataset: ANY,
@@ -1375,7 +1367,7 @@ function DistrictPreview({
     const values = {
       lab: [a.lab_number, b.lab_number],
       name: [a.record.name, b.record.name],
-      age: [a.record.age_years ?? a.record.age ?? -1, b.record.age_years ?? b.record.age ?? -1],
+      age: [ageSortValue(a.record), ageSortValue(b.record)],
       sex: [a.record.sex || "", b.record.sex || ""],
       institution: [
         a.record.requesting_institution || "",
@@ -1553,7 +1545,7 @@ function DistrictPreview({
                     {samePatient ? "" : row.record.name}
                   </td>
                   <td className="px-3 py-2">
-                    {samePatient ? "" : row.record.age ?? "—"}
+                    {samePatient ? "" : displayAge(row.record)}
                   </td>
                   <td className="px-3 py-2">
                     {samePatient ? "" : row.record.sex || "—"}
