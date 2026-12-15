@@ -1985,7 +1985,7 @@ async def _register_institution(name: str, user: dict):
 
 
 @api_router.get("/institutions/pending-count")
-async def institution_pending_count(user=Depends(get_current_user)):
+async def institution_pending_count(user=Depends(require_master_access)):
     return {"pending": await db.institutions.count_documents({"status": "pending"})}
 
 @api_router.get("/institutions/master")
