@@ -65,6 +65,9 @@ export default function SMOMonthlyReport() {
           Each completed panel counts once, not once per component test. Positive panel
           components and their counts appear in Remarks. Rabies, Pertussis and
           Measles–Rubella surveillance count unique patients with completed results.
+          All six surveillance datasets (Diphtheria, Pertussis, MR, FLA, Rabies and
+          Typhoid) report distinct cases tested and positive cases, not tests.
+          Case tables use test completion dates; the registration total uses registration dates.
           Figures can change after corrections.
         </p>
         <div className="flex flex-wrap items-end gap-3">
@@ -118,11 +121,11 @@ export default function SMOMonthlyReport() {
                   <thead className="bg-slate-100 text-left">
                     <tr>
                       <th className="p-2">{section.kind === "hospital" ? "Hospital" : section.kind === "test" ? "Test" : "District"}</th>
-                      <th className="p-2">{["pertussis", "rabies", "mr"].includes(section.id) ? "Patients tested" : "Tests completed"}</th>
+                      <th className="p-2">{section.kind === "test" ? "Tests completed" : "Cases tested"}</th>
                       {section.id === "mr" ? (
-                        <><th className="p-2">Positive patients</th><th className="p-2">Measles-positive patients</th><th className="p-2">Rubella-positive patients</th></>
+                        <><th className="p-2">Positive cases</th><th className="p-2">Measles-positive cases</th><th className="p-2">Rubella-positive cases</th></>
                       ) : (
-                        <><th className="p-2">{["pertussis", "rabies"].includes(section.id) ? "Positive patients" : "Positive"}</th><th className="p-2">Remarks</th></>
+                        <><th className="p-2">{["pertussis", "rabies"].includes(section.id) ? "Positive cases" : "Positive"}</th><th className="p-2">Remarks</th></>
                       )}
                     </tr>
                   </thead>
