@@ -27,6 +27,7 @@ jobs:
           PYTHONPATH: backend
         run: |
           python -m unittest discover -s backend -p 'test_institution_names.py' -v
+          python -m unittest discover -s backend -p 'test_institution_reconciliation.py' -v
           python -m unittest discover -s backend -p 'test_smo_monthly_report.py' -v
           python -m unittest discover -s backend -p 'test_smo_date_ranges.py' -v
           python -m unittest discover -s backend -p 'test_report_validations.py' -v
