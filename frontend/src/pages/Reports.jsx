@@ -160,6 +160,7 @@ export default function Reports() {
     direction: "asc",
   });
   const [tatThresholds, setTatThresholds] = useState([]);
+  const [tatDateBasis, setTatDateBasis] = useState("completion");
   const [monthly, setMonthly] = useState(null);
   const [monthlyDateFrom, setMonthlyDateFrom] = useState(() => new Date().toISOString().slice(0, 7) + "-01");
   const [monthlyDateTo, setMonthlyDateTo] = useState(() => new Date().toISOString().slice(0, 10));
@@ -268,6 +269,7 @@ export default function Reports() {
           params: {
             date_from: filters.date_from || undefined,
             date_to: filters.date_to || undefined,
+            date_basis: tatDateBasis,
             dataset:
               filters.dataset !== ANY
                 ? filters.dataset
@@ -615,7 +617,7 @@ export default function Reports() {
               datasets={datasets}
             />
           ) : (
-            <TatGraphs data={tat} filters={filters} datasets={datasets} />
+            <TatGraphs data={tat} filters={filters} datasets={datasets} thresholds={tatThresholds} dateBasis={tatDateBasis} />
           )}
         </>
       )}
@@ -1231,6 +1233,15 @@ function FilterCard({
 
           {fromField}
           {toField}
+          {(tab === "tat" || tab === "tat_report") && (
+            <Field label="TAT date range applies to">
+              <select value={tatDateBasis} onChange={event => setTatDateBasis(event.target.value)}
+                className="w-full rounded border bg-white p-2 text-sm">
+                <option value="completion">Result completion date (default)</option>
+                <option value="registration">Patient registration date</option>
+              </select>
+            </Field>
+          )}
         </div>
       )}
 
