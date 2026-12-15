@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
+import InstitutionMaster from "@/components/InstitutionMaster";
 import { toast } from "sonner";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -17,6 +18,7 @@ const TABS = [
   { key: "panel", label: "Panel Master" },
   { key: "report_remark", label: "Report Remarks Master" },
   { key: "tat_threshold", label: "TAT Threshold Master" },
+  { key: "institution", label: "Institution Master" },
 ];
 
 const uniqueSorted = (values) =>
@@ -625,7 +627,9 @@ export default function Settings() {
         ))}
       </div>
 
-      {activeTab === "dataset" ? (
+      {activeTab === "institution" ? (
+        <InstitutionMaster />
+      ) : activeTab === "dataset" ? (
         <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
           <Card className="p-3 border border-slate-200 shadow-none">
             <div className="space-y-1">
