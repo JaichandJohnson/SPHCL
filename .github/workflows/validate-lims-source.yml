@@ -28,6 +28,8 @@ jobs:
         run: |
           python -m unittest discover -s backend -p 'test_institution_names.py' -v
           python -m unittest discover -s backend -p 'test_smo_monthly_report.py' -v
+          python -m unittest discover -s backend -p 'test_smo_date_ranges.py' -v
+          python -m unittest discover -s backend -p 'test_report_validations.py' -v
 
   validate-frontend:
     runs-on: ubuntu-latest
@@ -52,6 +54,7 @@ jobs:
             frontend/src/pages/Settings.jsx \
             frontend/src/components/Layout.jsx \
             frontend/src/components/SMOMonthlyReport.jsx \
-            frontend/src/components/InstitutionMaster.jsx; do
+            frontend/src/components/InstitutionMaster.jsx \
+            frontend/src/components/TatGraphs.jsx; do
             esbuild "$file" --bundle --external:'*' --outfile=/tmp/parsed.js --log-level=error
           done
