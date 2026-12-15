@@ -4133,9 +4133,11 @@ async def _get_smo_monthly_report(month: str):
         name = str(key.get("test") or "").strip()
         if dataset in catalogue and name:
             catalogue[dataset].add(name)
-    return aggregate_smo(month, records, {
+    report = aggregate_smo(month, records, {
         dataset: sorted(names) for dataset, names in catalogue.items()
     })
+    report["total_registered_records"] = await db.records.count_documents({"date": {"$gte": start, "$lt": end}})
+    return report
 
 
 @api_router.get("/reports/smo-monthly")
