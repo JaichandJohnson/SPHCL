@@ -1982,9 +1982,21 @@ async def _register_institution(name: str, user: dict):
         logging.getLogger(__name__).exception("Institution suggestion update failed")
 
 
+async def _institution_review_counts():
+    """Both new pending names and old unregistered names require human review."""
+    pending = await db.institutions.count_documents({"status": "pending"})
+    master_names = await db.institutions.distinct("value")
+    known_keys = {institution_key(name) for name in master_names if name}
+    old_names = await db.records.distinct("requesting_institution")
+    unregistered = len({institution_key(name) for name in old_names if name
+                        and institution_key(name) not in known_keys})
+    return {"pending": pending, "unregistered": unregistered,
+            "needs_review": pending + unregistered}
+
+
 @api_router.get("/institutions/pending-count")
 async def institution_pending_count(user=Depends(require_master_access)):
-    return {"pending": await db.institutions.count_documents({"status": "pending"})}
+    return await _institution_review_counts()
 
 @api_router.get("/institutions/master")
 async def institution_master(user=Depends(require_master_access)):
@@ -2022,8 +2034,97 @@ async def institution_master(user=Depends(require_master_access)):
             "suggestions": [{"value": candidate, "similarity": round(ratio, 2)}
                             for candidate, ratio in suggestions[:3] if ratio >= 0.68],
         })
-    return {"items": sorted(result, key=lambda row: (row["status"] != "pending", row["value"].casefold())),
-            "pending": sum(row["status"] == "pending" for row in result)}
+    pending = sum(row["status"] == "pending" for row in result)
+    unregistered = sum(row["status"] == "unregistered" for row in result)
+    return {"items": sorted(result, key=lambda row: (row["status"] not in {"pending", "unregistered"}, row["value"].casefold())),
+            "pending": pending, "unregistered": unregistered, "needs_review": pending + unregistered}
+
+class InstitutionRenamePayload(BaseModel):
+    new_name: str = Field(min_length=2, max_length=200)
+    reason: str = Field(default="", max_length=500)
+
+
+@api_router.put("/institutions/master/{institution_name:path}")
+async def rename_institution(institution_name: str, payload: InstitutionRenamePayload,
+                             user=Depends(require_master_access)):
+    """An admin spelling correction, with exact-match record updates and durable audit."""
+    original = await db.institutions.find_one({"value_lower": institution_name.casefold()})
+    if not original:
+        raise HTTPException(status_code=404, detail="Approve historical institution before editing its name")
+    old = str(original.get("value") or "").strip()
+    new = " ".join(str(payload.new_name or "").strip().split())
+    if len(new) < 2:
+        raise HTTPException(status_code=422, detail="Institution name must have at least 2 characters")
+    if new == old:
+        return {"ok": True, "updated": 0, "value": old}
+    if (canonical_institution(old) in CANONICAL_NAMES
+            and canonical_institution(new) in CANONICAL_NAMES
+            and canonical_institution(old) != canonical_institution(new)):
+        raise HTTPException(status_code=409, detail="Do not rename a distinct confirmed hospital")
+    exists = await db.institutions.find_one({
+        "$or": [{"value_lower": new.casefold()}, {"alias_keys": institution_key(new)}]
+    })
+    if exists and exists["_id"] != original["_id"]:
+        raise HTTPException(status_code=409, detail="Name already belongs to another institution; use Review and merge instead")
+    collision = await db.records.count_documents({"requesting_institution": new})
+    if collision:
+        raise HTTPException(status_code=409, detail="Patient records already use the new name; approve and merge them instead")
+    snapshot = await db.records.find(
+        {"requesting_institution": old}, {"_id": 1, "id": 1}
+    ).to_list(length=100000)
+    if len(snapshot) >= 100000:
+        raise HTTPException(status_code=409, detail="Too many records for a safe rename; contact administrator")
+    audit_id = str(uuid.uuid4())
+    await db.institution_audit.insert_one({
+        "audit_id": audit_id, "action": "rename_started", "source": old,
+        "target": new, "at": now_iso(), "user_id": user.get("user_id", ""),
+        "reason": payload.reason, "record_count": len(snapshot),
+    })
+    if snapshot:
+        await db.institution_merge_backups.insert_many([
+            {"audit_id": audit_id, "record_object_id": row["_id"],
+             "record_id": row.get("id"), "original_institution": old}
+            for row in snapshot
+        ])
+    # Update the master first. Optimistic condition prevents concurrent renames.
+    result = await db.institutions.update_one(
+        {"_id": original["_id"], "value_lower": old.casefold()},
+        {"$set": {"value": new, "value_lower": new.casefold(),
+                  "updated_at": now_iso(), "reviewed_by": user.get("user_id", "")},
+         "$addToSet": {"aliases": old, "alias_keys": institution_key(old)}},
+    )
+    if result.matched_count != 1:
+        raise HTTPException(status_code=409, detail="Institution changed; refresh and retry")
+    changed = await db.records.update_many(
+        {"requesting_institution": old}, {"$set": {"requesting_institution": new}}
+    )
+    await db.institution_audit.insert_one({
+        "audit_id": audit_id, "action": "rename_completed", "source": old,
+        "target": new, "at": now_iso(), "user_id": user.get("user_id", ""),
+        "records_updated": changed.modified_count,
+    })
+    return {"ok": True, "updated": changed.modified_count, "value": new}
+
+
+@api_router.delete("/institutions/master/{institution_name:path}")
+async def delete_institution(institution_name: str, user=Depends(require_master_access)):
+    """Never delete a master entry referenced by patient records (including aliases)."""
+    entry = await db.institutions.find_one({"value_lower": institution_name.casefold()})
+    if not entry:
+        raise HTTPException(status_code=404, detail="Institution not found in master")
+    linked_names = [entry.get("value"), *(entry.get("aliases") or [])]
+    linked = await db.records.count_documents({"requesting_institution": {"$in": linked_names}})
+    if linked:
+        raise HTTPException(status_code=409, detail=f"Institution is referenced by {linked} patient record(s). Correct its spelling or merge it instead.")
+    result = await db.institutions.delete_one({"_id": entry["_id"], "value_lower": institution_name.casefold()})
+    if result.deleted_count != 1:
+        raise HTTPException(status_code=409, detail="Institution changed; refresh and retry")
+    await db.institution_audit.insert_one({
+        "action": "delete_unused", "source": entry.get("value"), "at": now_iso(),
+        "user_id": user.get("user_id", ""), "aliases": entry.get("aliases") or [],
+    })
+    return {"ok": True, "deleted": entry.get("value")}
+
 
 @api_router.post("/institutions/review/{institution_name:path}")
 async def review_institution(institution_name: str, payload: InstitutionReviewPayload,
