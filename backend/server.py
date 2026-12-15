@@ -2311,42 +2311,82 @@ async def review_institution(institution_name: str, payload: InstitutionReviewPa
             and canonical_institution(new_name) in CANONICAL_NAMES
             and canonical_institution(old_name) != canonical_institution(new_name)):
         raise HTTPException(status_code=409, detail="Distinct confirmed hospitals cannot be merged")
-    # Durable audit + per-record pre-change snapshot before any record is updated.
+    # A master row may represent several exact stored names. Reconciliation
+    # identifies only *unique* verified variants; ambiguous names are excluded.
+    usage, _ = await _institution_usage_snapshot()
+    if not usage["matched"]:
+        raise HTTPException(status_code=409, detail="Institution counts do not balance; no data changed")
+    if source["_id"] is not None:
+        source_usage = next(
+            (row for row in usage["master"] if row["value"] == old_name), None
+        )
+        if source_usage is None:
+            raise HTTPException(status_code=409, detail="Institution counts changed; refresh and retry")
+        variants = [row["name"] for row in source_usage["variations"]]
+        expected_records = source_usage["patient_count"]
+    else:
+        variants = []
+        expected_records = next(
+            (row["count"] for row in usage["unregistered"] if row["name"] == old_name), None
+        )
+        if expected_records is None:
+            raise HTTPException(status_code=409, detail="Historical institution changed; refresh and retry")
+    raw_names = list(dict.fromkeys([old_name, *variants]))
+    if expected_records >= 100000:
+        raise HTTPException(status_code=409, detail="Too many records for a single merge")
     snapshot = await db.records.find(
-        {"requesting_institution": old_name}, {"_id": 1, "id": 1, "requesting_institution": 1}
+        {"requesting_institution": {"$in": raw_names}},
+        {"_id": 1, "id": 1, "requesting_institution": 1},
     ).to_list(length=100000)
+    if len(snapshot) != expected_records:
+        raise HTTPException(status_code=409, detail="Records changed; refresh before merging")
+
     audit_id = str(uuid.uuid4())
     await db.institution_audit.insert_one({
         "audit_id": audit_id, "action": "merge_started",
-        "source": old_name, "target": new_name, "at": now_iso(),
+        "source": old_name, "source_variations": variants,
+        "target": new_name, "at": now_iso(),
         "user_id": user.get("user_id", ""), "reason": payload.reason,
         "record_count": len(snapshot),
     })
     if snapshot:
         await db.institution_merge_backups.insert_many([
             {"audit_id": audit_id, "record_object_id": row["_id"],
-             "record_id": row.get("id"), "original_institution": old_name}
+             "record_id": row.get("id"),
+             "original_institution": row.get("requesting_institution")}
             for row in snapshot
         ])
     changed = await db.records.update_many(
-        {"requesting_institution": old_name}, {"$set": {"requesting_institution": new_name}}
-    )
-    await db.institutions.update_one(
-        {"_id": target["_id"]}, {"$addToSet": {
-            "aliases": {"$each": [old_name, *(source.get("aliases") or [])]},
-            "alias_keys": {"$each": [
-                institution_key(v) for v in [old_name, *(source.get("aliases") or [])]
-            ]},
-        }}
-    )
-    if source["_id"] is not None:
-        await db.institutions.delete_one({"_id": source["_id"]})
+        {"_id": {"$in": [row["_id"] for row in snapshot]},
+         "requesting_institution": {"$in": raw_names}},
+        {"$set": {"requesting_institution": new_name}},
+    ) if snapshot else None
+    updated = changed.modified_count if changed else 0
+    complete = updated == len(snapshot)
+    if complete:
+        aliases = list(dict.fromkeys([*raw_names, *(source.get("aliases") or [])]))
+        await db.institutions.update_one(
+            {"_id": target["_id"]}, {"$addToSet": {
+                "aliases": {"$each": aliases},
+                "alias_keys": {"$each": [institution_key(v) for v in aliases]},
+            }}
+        )
+        if source["_id"] is not None:
+            await db.institutions.delete_one({"_id": source["_id"]})
     await db.institution_audit.insert_one({
-        "audit_id": audit_id, "action": "merge_completed",
+        "audit_id": audit_id,
+        "action": "merge_completed" if complete else "merge_partial",
         "source": old_name, "target": new_name, "at": now_iso(),
-        "user_id": user.get("user_id", ""), "records_updated": changed.modified_count,
+        "user_id": user.get("user_id", ""),
+        "records_updated": updated,
+        "records_skipped": len(snapshot) - updated,
     })
-    return {"ok": True, "updated": changed.modified_count}
+    return {
+        "ok": complete, "updated": updated,
+        "skipped": len(snapshot) - updated,
+        "message": "All verified name variations merged" if complete
+                   else "Some records changed concurrently; refresh and review",
+    }
 
 # ---------- Configurable test reference information ----------
 class TestReferencePayload(BaseModel):
