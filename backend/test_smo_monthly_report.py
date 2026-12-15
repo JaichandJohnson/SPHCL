@@ -360,5 +360,36 @@ class SMOReportTests(unittest.TestCase):
                           by_name["Women and Children Hospital, Thycaud"]["positive"]), (2, 1))
         self.assertEqual(section["total"], 5)
 
+    def test_custom_statistics_period_uses_inclusive_end_date(self):
+        records = [
+            {"id": "r1", "date": "2026-01-01", "samples": [{
+                "id": "s1", "dataset": "routine", "tests": [{
+                    "test": "Leptospira PCR", "result1": "Positive", "result_date": "2026-01-01"
+                }]
+            }]},
+            {"id": "r2", "date": "2026-04-02", "samples": [{
+                "id": "s2", "dataset": "routine", "tests": [{
+                    "test": "Leptospira PCR", "result1": "Negative", "result_date": "2026-12-31"
+                }]
+            }]},
+            {"id": "r3", "date": "2026-05-01", "samples": [{
+                "id": "s3", "dataset": "routine", "tests": [{
+                    "test": "Leptospira PCR", "result1": "Positive", "result_date": "2027-01-01"
+                }]
+            }]},
+        ]
+        output = aggregate(None, records, date_from="2026-01-01", date_to="2026-12-31")
+        self.assertEqual(output["total_completed_tests"], 2)
+        self.assertEqual(output["start"], "2026-01-01")
+        self.assertEqual(output["end_exclusive"], "2027-01-01")
+        label = next(r for sec in output["sections"] if sec["id"] == "pcr2"
+                     for r in sec["rows"] if r["name"] == "Leptospira")
+        self.assertEqual((label["completed"], label["positive"]), (2, 1))
+
+    def test_custom_statistics_period_rejects_reversed_dates(self):
+        with self.assertRaises(ValueError):
+            aggregate(None, [], date_from="2026-12-31", date_to="2026-01-01")
+
+
 if __name__=="__main__":
     unittest.main()
