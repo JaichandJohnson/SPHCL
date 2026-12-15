@@ -3903,24 +3903,42 @@ async def tat_report(
     dataset: Optional[str] = None,
     test: Optional[str] = None,
     district: Optional[str] = None,
+    date_basis: str = "completion",
     user=Depends(get_current_user),
 ):
+    # The graph X axis represents completed results. By default the date
+    # filter must apply to completion, not registration (which can be years earlier).
+    if date_basis not in {"completion", "registration"}:
+        raise HTTPException(status_code=422, detail="Date basis must be completion or registration")
+    for value in (date_from, date_to):
+        if value and (_parse_day(value) is None or
+                      len(value) != 10 or _parse_day(value).strftime("%Y-%m-%d") != value):
+            raise HTTPException(status_code=422, detail="TAT dates must be valid YYYY-MM-DD")
+    if date_from and date_to and date_from > date_to:
+        raise HTTPException(status_code=422, detail="From date must not exceed To date")
     query: Dict[str, Any] = {}
     if date_from or date_to:
-        query["date"] = {}
+        period: Dict[str, str] = {}
         if date_from:
-            query["date"]["$gte"] = date_from
+            period["$gte"] = date_from
         if date_to:
-            query["date"]["$lte"] = date_to
+            period["$lte"] = date_to
+        if date_basis == "registration":
+            query["date"] = period
+        else:
+            query.setdefault("$and", []).append({"$or": [
+                {"samples.tests.result_date": period},
+                {"tests.result_date": period},
+            ]})
     if district:
         query["district"] = {"$regex": re.escape(district), "$options": "i"}
 
     dataset_key = normalize_key(dataset) if dataset else None
     if dataset_key:
-        query["$or"] = [
+        query.setdefault("$and", []).append({"$or": [
             {"dataset": dataset_key},
             {"samples.dataset": dataset_key},
-        ]
+        ]})
 
     projection = {
         "_id": 0,
@@ -4051,6 +4069,13 @@ async def tat_report(
                     }
                 )
 
+    # A record can have results on multiple days. Apply the chosen date basis
+    # to each graph point, not just to its parent record.
+    if date_from or date_to:
+        date_field = "result_date" if date_basis == "completion" else "date"
+        points = [point for point in points
+                  if (not date_from or str(point.get(date_field) or "")[:10] >= date_from)
+                  and (not date_to or str(point.get(date_field) or "")[:10] <= date_to)]
     values = sorted([point["tat_days"] for point in points])
     median = None
     if values:
@@ -4064,6 +4089,8 @@ async def tat_report(
     return {
         "points": points,
         "not_done": not_done,
+        "date_basis": date_basis,
+        "suspect_tat_count": sum(p["tat_days"] < 0 or p["tat_days"] > 365 for p in points),
         "summary": {
             "count": len(values),
             "not_done": len(not_done),
