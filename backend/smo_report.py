@@ -75,7 +75,10 @@ ALIASES = {
 POSITIVE = {"positive", "detected", "reactive", "present", "isolated"}
 EXCLUDE = {"", "pending", "not tested", "not done", "not performed", "cancelled", "canceled"}
 DATASETS = {"pertussis", "diphtheria", "typhoid_surveillance", "mr_surveillance", "rabies", "fla"}
-PATIENT_SURVEILLANCE = {"pertussis", "mr_surveillance", "rabies"}
+# All dedicated surveillance sections display case counts, not assay counts.
+# A case is a distinct patient record with a reportable completed assay or panel
+# dated in the selected period. Routine/VPD sections remain assay/panel counts.
+PATIENT_SURVEILLANCE = DATASETS
 NVHCP_QUANTITATION_TESTS = {"Hepatitis B Virus quantitation", "Hepatitis C Virus quantitation"}
 # Invalid report-template label, not a synonym for HBsAg or Anti HBs titre.
 INVALID_TEST_NAMES = {"ahbs"}
@@ -396,7 +399,8 @@ def aggregate(month, records, catalogue=None, *, date_from=None, date_to=None):
             "sections": sections,
             "notes": [
                 "PCR/VPD tables count completed standalone tests or complete panel occurrences, not duplicate panel components.",
-                "Rabies, Pertussis and MR surveillance count distinct patients with reportable completed assays or panels; other surveillance sections count completed standalone tests and panels.",
+                "Diphtheria, Pertussis, MR, FLA, Rabies and Typhoid report distinct patient cases with completed results in the period (by result date); positives are distinct positive cases.",
+                "All registered records in the period (including pending cases) are shown separately in the report summary.",
                 "A panel is counted only when every configured component has a performed result; its completion month is the latest component result date.",
                 "Results are live data, not a locked historical snapshot. Subsequent corrections can change monthly figures.",
                 "All configured Routine tests are listed under PCR and all Special Serology tests under VPD, even when not performed this month.",
