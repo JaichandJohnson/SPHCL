@@ -7,6 +7,9 @@ import { Input } from "@/components/ui/input";
 
 export default function InstitutionMaster() {
   const [rows, setRows] = useState([]);
+  const [reconciliation, setReconciliation] = useState(null);
+  const [audit, setAudit] = useState(null);
+  const [checking, setChecking] = useState(false);
   const [pending, setPending] = useState(0);
   const [unregistered, setUnregistered] = useState(0);
   const [editing, setEditing] = useState("");
@@ -21,6 +24,8 @@ export default function InstitutionMaster() {
     try {
       const { data } = await api.get("/institutions/master");
       setRows(data.items || []);
+      setReconciliation(data.reconciliation || null);
+      setAudit(null);
       setPending(data.pending || 0);
       setUnregistered(data.unregistered || 0);
     } catch (error) {
@@ -28,6 +33,16 @@ export default function InstitutionMaster() {
     }
   }, []);
   useEffect(() => { load(); }, [load]);
+  const checkCounts = async () => {
+    setChecking(true);
+    try {
+      const { data } = await api.get("/institutions/reconciliation");
+      setAudit(data);
+      setReconciliation(data);
+    } catch (error) {
+      toast.error(error?.response?.data?.detail || "Unable to reconcile institution counts");
+    } finally { setChecking(false); }
+  };
   const review = async (row, action) => {
     const target = targets[row.value];
     const reason = reasons[row.value] || "";
@@ -98,7 +113,59 @@ export default function InstitutionMaster() {
           <option value="unregistered">Historical / unregistered</option>
         </select>
         <Button variant="outline" onClick={load}>Refresh</Button>
+        <Button variant="outline" onClick={checkCounts} disabled={checking}>
+          {checking ? "Checking all records…" : "Verify institution record totals"}
+        </Button>
       </div>
+      {reconciliation && <div className="rounded-lg border p-3 space-y-2">
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          <strong>Patient-record reconciliation</strong>
+          <span className={`rounded px-2 py-1 text-xs font-medium ${reconciliation.matched ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-800"}`}>
+            {reconciliation.matched ? "Counts balance" : "Counts do not balance — investigate"}
+          </span>
+        </div>
+        <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3 lg:grid-cols-6">
+          {[
+            ["All records", reconciliation.total_records],
+            ["Master-linked", reconciliation.master_linked_records],
+            ["Unregistered names", reconciliation.unregistered_records],
+            ["Ambiguous matches", reconciliation.ambiguous_records],
+            ["No institution assigned", reconciliation.unassigned_records],
+            ["Sum of groups", reconciliation.classified_total],
+          ].map(([label,value])=><div className="rounded bg-slate-50 p-2" key={label}>
+            <div className="text-slate-600 text-xs">{label}</div>
+            <strong className="text-lg tabular-nums">{value ?? "—"}</strong>
+          </div>)}
+        </div>
+        <p className="text-xs text-slate-600">Each patient record is counted once. Master-linked counts include confirmed aliases and non-ambiguous punctuation/spacing variations. Unregistered names, ambiguous matches and blank/unassigned fields are kept in separate groups. Totals are from one database snapshot.</p>
+        {audit && <div className="space-y-2 text-sm">
+          <p className="font-medium">Detailed verification: {audit.distinct_institution_names_in_records} distinct names in patient records; {audit.master_institutions} master entries; {audit.unused_master_institutions} with no associated records.</p>
+          <p>Patient records without a Requesting Institution: <strong>{audit.unassigned_records}</strong></p>
+          {!!audit.unregistered?.length && <details className="rounded border p-2">
+            <summary className="cursor-pointer font-medium">Names in patient records but not in Institution Master ({audit.unregistered.length})</summary>
+            <div className="mt-2 max-h-48 overflow-auto">
+              {audit.unregistered.map(row=><p key={row.name} className="border-b py-1">{row.name}: <strong>{row.count}</strong></p>)}
+            </div>
+          </details>}
+          {!!audit.ambiguous?.length && <details className="rounded border p-2">
+            <summary className="cursor-pointer font-medium">Ambiguous names requiring review ({audit.ambiguous.length})</summary>
+            <div className="mt-2 max-h-48 overflow-auto">
+              {audit.ambiguous.map((row,i)=><p key={i} className="border-b py-1">{row.name} ({row.count}) — possible masters: {row.master_candidates.join("; ")}</p>)}
+            </div>
+          </details>}
+          <details className="rounded border p-2">
+            <summary className="cursor-pointer font-medium">Count by institution (exact names and confirmed variations)</summary>
+            <div className="mt-2 max-h-80 overflow-auto">
+              <table className="w-full text-xs"><thead><tr><th className="text-left">Institution</th><th>Exact</th><th>Variations</th><th>Total</th></tr></thead>
+                <tbody>{audit.master.map(row=><tr key={row.value} className="border-t">
+                  <td className="py-1">{row.value}</td><td className="text-center">{row.exact_count}</td>
+                  <td className="text-center">{row.variation_count}</td><td className="text-center font-medium">{row.patient_count}</td>
+                </tr>)}</tbody>
+              </table>
+            </div>
+          </details>
+        </div>}
+      </div>}
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead><tr className="text-left bg-slate-50"><th className="p-2">Institution</th><th className="p-2">Status</th><th className="p-2">Patient records</th><th className="p-2">Possible matches</th><th className="p-2">Review action</th></tr></thead>
@@ -106,7 +173,13 @@ export default function InstitutionMaster() {
             <tr key={row.value} className="border-t align-top">
               <td className="p-2 font-medium">{row.value}</td>
               <td className="p-2"><span className={`rounded px-2 py-1 text-xs ${row.status === "pending" ? "bg-amber-100 text-amber-800" : row.status === "approved" ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-700"}`}>{row.status}</span></td>
-              <td className="p-2 tabular-nums">{row.patient_count}</td>
+              <td className="p-2 tabular-nums">
+                {row.patient_count}
+                {!!row.variation_count && <span className="block text-xs text-amber-800"
+                  title={(row.variations || []).map(item=>`${item.name}: ${item.count}`).join("; ")}>
+                  Includes {row.variation_count} under confirmed variations
+                </span>}
+              </td>
               <td className="p-2 text-xs">{row.suggestions?.map(s => s.value).join("; ") || "—"}</td>
               <td className="p-2 min-w-56">
                 {["pending", "unregistered"].includes(row.status) && <Button size="sm" disabled={saving === row.value} onClick={() => review(row, "approve")}>Approve as new</Button>}
