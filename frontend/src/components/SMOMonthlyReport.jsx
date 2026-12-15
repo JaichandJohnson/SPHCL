@@ -4,13 +4,18 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 
-const currentMonth = () => {
+const currentPeriod = () => {
   const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return { from: `${year}-${month}-01`, to: `${year}-${month}-${day}` };
 };
 
 export default function SMOMonthlyReport() {
-  const [month, setMonth] = useState(currentMonth);
+  const [dateFrom, setDateFrom] = useState(() => currentPeriod().from);
+  const [dateTo, setDateTo] = useState(() => currentPeriod().to);
+  const validDates = Boolean(dateFrom && dateTo && dateFrom <= dateTo);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState("");
@@ -19,7 +24,7 @@ export default function SMOMonthlyReport() {
   const preview = async () => {
     setLoading(true);
     try {
-      const response = await api.get("/reports/smo-monthly", { params: { month } });
+      const response = await api.get("/reports/smo-monthly", { params: { date_from: dateFrom, date_to: dateTo } });
       setData(response.data);
       setRemarks({});
     } catch (error) {
@@ -33,14 +38,14 @@ export default function SMOMonthlyReport() {
     setExporting(type);
     try {
       const response = await api.post(
-        `/reports/smo-monthly/export?month=${encodeURIComponent(month)}&format=${type}`,
+        `/reports/smo-monthly/export?date_from=${encodeURIComponent(dateFrom)}&date_to=${encodeURIComponent(dateTo)}&format=${type}`,
         { remarks },
         { responseType: "blob" }
       );
       const url = URL.createObjectURL(response.data);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `MDS_SMO_Monthly_${month}.${type === "pptx" ? "pptx" : "xlsx"}`;
+      link.download = `MDS_Monthly_Statistics_${dateFrom}_${dateTo}.${type === "pptx" ? "pptx" : "xlsx"}`;
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -64,14 +69,25 @@ export default function SMOMonthlyReport() {
         </p>
         <div className="flex flex-wrap items-end gap-3">
           <label className="space-y-1 text-sm font-medium">
-            <span className="block">Reporting month</span>
-            <input className="rounded border p-2" type="month" value={month}
-              onChange={(event) => { setMonth(event.target.value); setData(null); }}
+            <span className="block">From</span>
+            <input className="rounded border p-2" type="date" value={dateFrom}
+              onChange={(event) => { setDateFrom(event.target.value); setData(null); }}
             />
           </label>
-          <Button type="button" disabled={loading || !month} onClick={preview}>
-            {loading ? "Calculating…" : "Generate Preview"}
+          <label className="space-y-1 text-sm font-medium">
+            <span className="block">To</span>
+            <input className="rounded border p-2" type="date" value={dateTo}
+              onChange={(event) => { setDateTo(event.target.value); setData(null); }}
+            />
+          </label>
+          <Button type="button" variant="outline" onClick={() => {
+            const year = new Date().getFullYear();
+            setDateFrom(`${year}-01-01`); setDateTo(`${year}-12-31`); setData(null);
+          }}>Current year</Button>
+          <Button type="button" disabled={loading || !validDates} onClick={preview}>
+            {loading ? "Calculating…" : "Generate Monthly statistics"}
           </Button>
+          {!validDates && <span className="text-sm text-red-700">Select valid From and To dates.</span>}
           {data && (
             <>
               <Button type="button" variant="outline" disabled={Boolean(exporting)}
@@ -86,7 +102,7 @@ export default function SMOMonthlyReport() {
         <>
           <Card className="p-4">
             <div className="flex flex-wrap gap-4 text-sm">
-              <div><strong>Reporting period:</strong> {data.start} to {data.end_exclusive} (end exclusive)</div>
+              <div><strong>Reporting period:</strong> {data.date_from || dateFrom} to {data.date_to || dateTo}</div>
               <div><strong>All records registered during period:</strong> {data.total_registered_records ?? "—"}</div><div><strong>Tests completed during period:</strong> {data.total_completed_tests}</div>
             </div>
             <p className="mt-2 text-xs text-amber-800">
