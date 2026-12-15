@@ -332,7 +332,8 @@ export default function Records() {
     ["date", "Date"],
     ["name", "Name"],
     ["age", "Age"],
-    ["district", selectedDataset === "typhoid_surveillance" ? "Requesting Institution" : "District"],
+    ["district", "District"],
+    ["requestingInstitution", "Institution"],
     ["sample_type", "Sample"],
     ["test", "Test"],
     ["result", "Result"],
@@ -534,7 +535,10 @@ export default function Records() {
                           {firstRecordRow ? displayAge(record) : ""}
                         </td>
                         <td className="px-3 py-2">
-                          {firstRecordRow ? (selectedDataset === "typhoid_surveillance" ? record.requesting_institution || "" : record.district) : ""}
+                          {firstRecordRow ? record.district || "—" : ""}
+                        </td>
+                        <td className="px-3 py-2">
+                          {firstRecordRow && record.requesting_institution ? <><span>{record.requesting_institution}</span>{record.institution_status === "pending" && <span className="ml-1 rounded bg-amber-100 px-1 text-xs text-amber-800">Pending approval</span>}</> : ""}
                         </td>
                         <td className="px-3 py-2">
                           {firstSampleRow ? row.sampleType : ""}
