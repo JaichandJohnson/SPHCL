@@ -3,6 +3,7 @@ import unittest
 
 from institution_names import (
     canonical_institution, institution_key, matching_canonical_institutions,
+    possible_duplicate_institutions,
 )
 
 
@@ -52,6 +53,36 @@ class InstitutionNamesTests(unittest.TestCase):
         self.assertNotIn(
             "Women and Children Hospital, Thycaud",
             matching_canonical_institutions("SAT"),
+        )
+
+    def test_possible_duplicate_suggestions_do_not_confuse_distinct_locations(self):
+        options = [
+            "ASTER MIMS ,KANNUR", "ASTER MIMS KANNUR",
+            "District Hospital Kannur", "District Hospital Peroorkada",
+            "CHC Kanyakulangara", "CHC Kallara",
+        ]
+        self.assertEqual(
+            [r["value"] for r in possible_duplicate_institutions(
+                "ASTER MIMS ,KANNUR", options)],
+            ["ASTER MIMS KANNUR"],
+        )
+        self.assertNotIn(
+            "District Hospital Peroorkada",
+            [r["value"] for r in possible_duplicate_institutions(
+                "District Hospital Kannur", options)],
+        )
+        self.assertNotIn(
+            "CHC Kallara",
+            [r["value"] for r in possible_duplicate_institutions(
+                "CHC Kanyakulangara", options)],
+        )
+
+    def test_known_aliases_suggest_their_exact_canonical_hospital(self):
+        options = ["District Hospital Peroorkada", "SAT Hospital",
+                   "Women and Children Hospital, Thycaud"]
+        self.assertEqual(
+            [r["value"] for r in possible_duplicate_institutions("DMH Peroorkada", options)],
+            ["District Hospital Peroorkada"],
         )
 
     def test_whitespace_and_punctuation_compare_normalized(self):
