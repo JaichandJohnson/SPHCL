@@ -72,15 +72,15 @@ export default function InstitutionMaster() {
               <td className="p-2 tabular-nums">{row.patient_count}</td>
               <td className="p-2 text-xs">{row.suggestions?.map(s => s.value).join("; ") || "—"}</td>
               <td className="p-2 min-w-56">
-                {row.status === "pending" && <Button size="sm" disabled={saving === row.value} onClick={() => review(row, "approve")}>Approve as new</Button>}
-                {row.status !== "unregistered" && <div className="flex flex-col gap-2 mt-2">
+                {["pending", "unregistered"].includes(row.status) && <Button size="sm" disabled={saving === row.value} onClick={() => review(row, "approve")}>Approve as new</Button>}
+                <div className="flex flex-col gap-2 mt-2">
                   <select className="rounded border p-1 text-xs" value={targets[row.value] || ""} onChange={event => setTargets(curr => ({...curr,[row.value]:event.target.value}))}>
                     <option value="">Merge into approved institution…</option>
                     {approved.filter(a => a.value !== row.value).map(a => <option value={a.value} key={a.value}>{a.value}</option>)}
                   </select>
                   <Input placeholder="Reason for merge (required)" value={reasons[row.value] || ""} onChange={event => setReasons(curr => ({...curr,[row.value]:event.target.value}))} />
                   <Button variant="outline" size="sm" disabled={saving === row.value || !targets[row.value] || !reasons[row.value]?.trim()} onClick={() => review(row, "merge")}>Review and merge</Button>
-                </div>}
+                </div>
               </td>
             </tr>))}</tbody>
         </table>
