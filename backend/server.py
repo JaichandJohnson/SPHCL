@@ -26,6 +26,7 @@ from backup_service import register_backup, perform_backup
 from sample_removal_rules import SampleRemovalError, plan_registered_sample_removal
 from smo_report import aggregate as aggregate_smo, month_bounds as smo_month_bounds
 from smo_report_export import build_pptx as build_smo_pptx, build_xlsx as build_smo_xlsx
+from report_validations import performed_assay_in_period, tat_point_in_date_range, suspicious_tat_days
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
@@ -4072,10 +4073,8 @@ async def tat_report(
     # A record can have results on multiple days. Apply the chosen date basis
     # to each graph point, not just to its parent record.
     if date_from or date_to:
-        date_field = "result_date" if date_basis == "completion" else "date"
-        points = [point for point in points
-                  if (not date_from or str(point.get(date_field) or "")[:10] >= date_from)
-                  and (not date_to or str(point.get(date_field) or "")[:10] <= date_to)]
+        points = [point for point in points if tat_point_in_date_range(
+            point, date_from, date_to, date_basis)]
     values = sorted([point["tat_days"] for point in points])
     median = None
     if values:
@@ -4090,7 +4089,7 @@ async def tat_report(
         "points": points,
         "not_done": not_done,
         "date_basis": date_basis,
-        "suspect_tat_count": sum(p["tat_days"] < 0 or p["tat_days"] > 365 for p in points),
+        "suspect_tat_count": sum(suspicious_tat_days(p["tat_days"]) for p in points),
         "summary": {
             "count": len(values),
             "not_done": len(not_done),
@@ -4226,7 +4225,7 @@ async def _monthly_summary_data(date_from: str, date_to: str, selected: List[str
                 name = str(assay.get("test") or "").strip()
                 result_day = str(assay.get("result_date") or "")[:10]
                 state = _statistics_bucket(assay.get("result1"), assay.get("result2"))
-                if not name or not start <= result_day < end or state in {"pending", "not_done"}:
+                if not performed_assay_in_period(assay, start, end, state):
                     continue
                 row["tests_performed"] += 1
                 detail = tests.setdefault((key, "test", name), {
