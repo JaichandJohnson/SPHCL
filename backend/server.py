@@ -1911,7 +1911,10 @@ async def list_masters(user=Depends(require_master_access)):
 async def list_institutions(search: Optional[str] = None, user=Depends(get_current_user)):
     query: Dict[str, Any] = {}
     if search:
-        query["value"] = {"$regex": search, "$options": "i"}
+        query["$or"] = [
+            {"value": {"$regex": re.escape(search), "$options": "i"}},
+            {"aliases": {"$regex": re.escape(search), "$options": "i"}},
+        ]
     docs = await db.institutions.find(query, {"_id": 0}).sort("value", 1).limit(100).to_list(100)
     # Include canonical suggestions even when old aliases are still stored.
     candidates = [doc.get("value") for doc in docs if doc.get("value")]
@@ -1935,6 +1938,22 @@ class InstitutionReviewPayload(BaseModel):
     action: str  # approve or merge
     target: Optional[str] = None
     reason: str = ""
+
+async def _resolve_institution(name: str) -> str:
+    """Honor approved aliases created by an administrator's merge."""
+    canonical = canonical_institution(name)
+    if not canonical:
+        return ""
+    match = await db.institutions.find_one(
+        {"$or": [
+            {"value_lower": canonical.casefold()},
+            {"alias_keys": institution_key(canonical)},
+            {"aliases": canonical},
+        ]},
+        {"_id": 0, "value": 1},
+    )
+    return str(match.get("value") or canonical) if match else canonical
+
 
 async def _register_institution(name: str, user: dict):
     """New names are usable immediately but await admin approval."""
@@ -2054,7 +2073,12 @@ async def review_institution(institution_name: str, payload: InstitutionReviewPa
         {"requesting_institution": old_name}, {"$set": {"requesting_institution": new_name}}
     )
     await db.institutions.update_one(
-        {"_id": target["_id"]}, {"$addToSet": {"aliases": {"$each": [old_name, *(source.get("aliases") or [])]}}}
+        {"_id": target["_id"]}, {"$addToSet": {
+            "aliases": {"$each": [old_name, *(source.get("aliases") or [])]},
+            "alias_keys": {"$each": [
+                institution_key(v) for v in [old_name, *(source.get("aliases") or [])]
+            ]},
+        }}
     )
     await db.institutions.delete_one({"_id": source["_id"]})
     await db.institution_audit.insert_one({
@@ -2385,7 +2409,7 @@ async def create_record(
         age_days=payload.age_days,
         sex=payload.sex,
         district=payload.district or "Trivandrum",
-        requesting_institution=canonical_institution(payload.requesting_institution) or None,
+        requesting_institution=await _resolve_institution(payload.requesting_institution) or None,
         epid_number=payload.epid_number,
         mr_patient_number=mr_number,
         mr_sequence_year=mr_year,
@@ -2413,7 +2437,7 @@ async def create_record(
     doc["updated_at"] = doc["updated_at"].isoformat()
     await db.records.insert_one(doc)
 
-    institution = canonical_institution(payload.requesting_institution)
+    institution = await _resolve_institution(payload.requesting_institution)
     if institution:
         await _register_institution(institution, user)
     return rec
@@ -2758,7 +2782,7 @@ async def update_record(rid: str, payload: LabRecordUpdate, user=Depends(get_cur
               if (value is not None or key in age_fields)
               and key not in {"auto_assign_tests", "expected_updated_at"}}
     if "requesting_institution" in update:
-        update["requesting_institution"] = canonical_institution(
+        update["requesting_institution"] = await _resolve_institution(
             update["requesting_institution"]
         ) or None
     dataset_doc = await get_dataset(update.get("dataset") or existing.get("dataset") or "routine")
@@ -2996,7 +3020,7 @@ async def update_record(rid: str, payload: LabRecordUpdate, user=Depends(get_cur
     if outcome.matched_count != 1:
         raise HTTPException(status_code=409, detail="This record changed while you were editing. Reload before saving.")
 
-    institution = canonical_institution(update.get("requesting_institution"))
+    institution = await _resolve_institution(update.get("requesting_institution"))
     if institution:
         await _register_institution(institution, user)
     return _serialize_record(await db.records.find_one({"id": rid}, {"_id": 0}))
