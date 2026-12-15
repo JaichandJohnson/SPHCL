@@ -1830,11 +1830,34 @@ function TatSingleGraph({ group, index }) {
   const points = group.points;
   const maximum = Math.max(1, ...points.map(p => Number(p.tat_days)));
   const count = points.length;
-  const pos = points.map((p, i) => ({
-    ...p, x: left + (count <= 1 ? usableWidth / 2 : (i / (count - 1)) * usableWidth),
-    y: top + usableHeight - Number(p.tat_days) / maximum * usableHeight,
-  }));
-  const labels = pos.filter((_, i) => i % Math.max(1, Math.ceil(count / 8)) === 0 || i === count - 1);
+  const times = points.map(p => Date.parse(`${String(p.result_date || p.date || "").slice(0,10)}T00:00:00Z`));
+  const validTimeline = times.every(Number.isFinite);
+  const minTime = validTimeline ? Math.min(...times) : 0;
+  const maxTime = validTimeline ? Math.max(...times) : 0;
+  const span = maxTime - minTime;
+  const dateDuplicates = new Map();
+  const pos = points.map((p, i) => {
+    const dateKey = String(p.result_date || p.date || "").slice(0, 10);
+    const duplicateIndex = dateDuplicates.get(dateKey) || 0;
+    dateDuplicates.set(dateKey, duplicateIndex + 1);
+    const baseX = validTimeline
+      ? (span > 0 ? left + ((times[i] - minTime) / span) * usableWidth : left + usableWidth / 2)
+      : left + (count <= 1 ? usableWidth / 2 : (i / (count - 1)) * usableWidth);
+    // Small jitter keeps same-day results distinguishable without changing the time axis.
+    const jitter = ((duplicateIndex % 5) - 2) * 2;
+    return {
+      ...p, x: Math.max(left + 4, Math.min(left + usableWidth - 4, baseX + jitter)),
+      y: top + usableHeight - Number(p.tat_days) / maximum * usableHeight,
+    };
+  });
+  const labels = validTimeline && span > 0
+    ? Array.from({length: 6}, (_, i) => {
+        const tick = minTime + (i / 5) * span;
+        return {x: left + (i / 5) * usableWidth,
+                label: new Date(tick).toISOString().slice(0,10).split("-").reverse().join("-")};
+      })
+    : pos.filter((_, i) => i % Math.max(1, Math.ceil(count / 6)) === 0 || i === count - 1)
+         .map(p => ({x:p.x, label:String(p.result_date || p.date || "").slice(0,10).split("-").reverse().join("-")}));
   const average = count ? (points.reduce((n,p)=>n+Number(p.tat_days),0)/count).toFixed(2) : "—";
   return <section className="tat-single-graph rounded-lg border bg-white p-3 mb-4" data-tat-graph={index}>
     <h3 className="mb-1 text-base font-semibold">{group.datasetName} · {group.test} ({group.itemType === "panel" ? "Panel" : "Test"})</h3>
@@ -1846,9 +1869,9 @@ function TatSingleGraph({ group, index }) {
         const y=top+usableHeight-tick*usableHeight/4;
         return <g key={tick}><line x1={left} y1={y} x2={left+usableWidth} y2={y} stroke="#cbd5e1" strokeDasharray="3 4"/><text x={left-10} y={y+4} textAnchor="end" fontSize="12" fill="#172b4d">{(maximum*tick/4).toFixed(maximum < 4 ? 1 : 0)}</text></g>;
       })}
-      <text x={width/2} y={height-14} textAnchor="middle" fontSize="13" fill="#172b4d">Result completion date (DD-MM-YYYY), chronological order</text>
+      <text x={width/2} y={height-14} textAnchor="middle" fontSize="13" fill="#172b4d">Result completion date (DD-MM-YYYY)</text>
       <text transform={`translate(18 ${height/2}) rotate(-90)`} textAnchor="middle" fontSize="13" fill="#172b4d">Turnaround time (days)</text>
-      {labels.map((p,i)=><text key={i} x={p.x} y={top+usableHeight+19} textAnchor="middle" fontSize="10" fill="#172b4d">{String(p.result_date||p.date||"").slice(0,10).split("-").reverse().join("-")}</text>)}
+      {labels.map((p,i)=><text key={i} x={p.x} y={top+usableHeight+19} textAnchor="middle" fontSize="10" fill="#172b4d">{p.label}</text>)}
       {pos.map((p,i)=><g key={i}><circle cx={p.x} cy={p.y} r="4" fill="#172b4d"><title>{p.lab_number || "—"} · {p.result_date || "—"} · {p.tat_days} days</title></circle></g>)}
     </svg>
   </section>;
