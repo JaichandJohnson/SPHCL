@@ -55,7 +55,13 @@ export default function InstitutionMaster() {
     setSaving(row.value);
     try {
       const { data } = await api.post(`/institutions/review/${encodeURIComponent(row.value)}`, {action, target, reason});
-      toast.success(action === "merge" ? `Merged ${data.updated} patient records` : "Institution approved");
+      if (data.ok === false) {
+        toast.error(data.message || `Only ${data.updated} records updated; review the remaining variations`);
+      } else {
+        toast.success(action === "merge"
+          ? `Merged ${data.updated} patient records, including verified name variations`
+          : "Institution approved");
+      }
       await load();
     } catch (error) {
       toast.error(error?.response?.data?.detail || "Institution review failed");
