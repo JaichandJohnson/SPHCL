@@ -3288,6 +3288,9 @@ async def import_records(file: UploadFile = File(...), user=Depends(get_current_
             date = normalize_date(_get_cell(row_dict, "date", "sample_date"))
             name = str(_get_cell(row_dict, "name", "patient_name", "patient") or "").strip()
             age_val = _get_cell(row_dict, "age")
+            age_years_val = _get_cell(row_dict, "age_years")
+            age_months_val = _get_cell(row_dict, "age_months")
+            age_days_val = _get_cell(row_dict, "age_days")
             district = str(_get_cell(row_dict, "district") or "").strip()
             sample_type = str(_get_cell(row_dict, "sample_type", "sample") or "").strip()
             test_name = str(_get_cell(row_dict, "test", "test_name") or "").strip()
@@ -3306,10 +3309,26 @@ async def import_records(file: UploadFile = File(...), user=Depends(get_current_
                     f"for dataset '{dataset_doc.get('name') or dataset_doc['key']}'. "
                     "Check Panel Master name, dataset, active status, and component tests."
                 )
-            try:
-                age = int(age_val) if age_val is not None and str(age_val).strip() != "" else None
-            except Exception:
-                age = None
+            def import_age_part(value, label, upper):
+                if value is None:
+                    return None
+                try:
+                    number = float(value)
+                    converted = int(number)
+                except (ValueError, TypeError, OverflowError) as error:
+                    raise ValueError(f"{label} must be a whole number") from error
+                if number != converted or not 0 <= converted <= upper:
+                    raise ValueError(f"{label} must be an integer between 0 and {upper}")
+                return converted
+            age_years = import_age_part(
+                age_years_val if age_years_val is not None else age_val,
+                "Age Years", 150,
+            )
+            age_months = import_age_part(age_months_val, "Age Months", 11)
+            age_days = import_age_part(age_days_val, "Age Days", 30)
+            age = age_years if age_years is not None else (
+                0 if age_months is not None or age_days is not None else None
+            )
 
             result1 = _get_cell(row_dict, "result_1", "result1", "result", "result_field_1")
             result2 = _get_cell(row_dict, "result_2", "result2", "result_field_2")
@@ -3320,7 +3339,8 @@ async def import_records(file: UploadFile = File(...), user=Depends(get_current_
             institution = _get_cell(row_dict, "requesting_institution", "institution")
             epid_number = _get_cell(row_dict, "epid_number", "epid")
 
-            key = (dataset_doc["key"], date, name, age, district, sample_type)
+            key = (dataset_doc["key"], date, name, age_years, age_months, age_days,
+                   district, sample_type)
             test_item = {
                 "test": test_name,
                 "result1": str(result1).strip() if result1 is not None else None,
@@ -3335,13 +3355,16 @@ async def import_records(file: UploadFile = File(...), user=Depends(get_current_
                     "date": date,
                     "name": name,
                     "age": age,
+                    "age_years": age_years,
+                    "age_months": age_months,
+                    "age_days": age_days,
                     "district": district,
                     "sample_type": sample_type,
                     "tests": [],
                     "assigned_panels": [],
                     "remarks": str(remarks).strip() if remarks is not None else None,
                     "sex": str(sex).strip() if sex is not None else None,
-                    "requesting_institution": canonical_institution(institution) or None,
+                    "requesting_institution": await _resolve_institution(institution) or None,
                     "epid_number": str(epid_number).strip() if epid_number is not None else None,
                 }
                 groups.append(current_group)
@@ -3476,6 +3499,9 @@ async def import_records(file: UploadFile = File(...), user=Depends(get_current_
                 "date": group["date"],
                 "name": group["name"],
                 "age": group["age"],
+                "age_years": group["age_years"],
+                "age_months": group["age_months"],
+                "age_days": group["age_days"],
                 "district": group["district"],
                 "sex": group.get("sex"),
                 "requesting_institution": group.get("requesting_institution"),
@@ -3488,6 +3514,8 @@ async def import_records(file: UploadFile = File(...), user=Depends(get_current_
                 **legacy,
             }
             await db.records.insert_one(rec)
+            if rec.get("requesting_institution"):
+                await _register_institution(rec["requesting_institution"], user)
             inserted += 1
         except Exception as e:
             errors.append({"row": group.get("row"), "error": str(e)})
