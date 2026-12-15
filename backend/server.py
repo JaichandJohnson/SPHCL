@@ -2141,10 +2141,27 @@ async def delete_institution(institution_name: str, user=Depends(require_master_
     entry = await db.institutions.find_one({"value_lower": institution_name.casefold()})
     if not entry:
         raise HTTPException(status_code=404, detail="Institution not found in master")
-    linked_names = [entry.get("value"), *(entry.get("aliases") or [])]
-    linked = await db.records.count_documents({"requesting_institution": {"$in": linked_names}})
-    if linked:
-        raise HTTPException(status_code=409, detail=f"Institution is referenced by {linked} patient record(s). Correct its spelling or merge it instead.")
+    # Do not infer safety from a zero in the table. Reconcile *all* records
+    # immediately before deletion, including confirmed aliases and spelling variants.
+    audit, _ = await _institution_usage_snapshot()
+    if not audit["matched"]:
+        raise HTTPException(status_code=409, detail="Institution-count reconciliation failed; do not delete")
+    usage = next((row for row in audit["master"] if row["value"] == entry.get("value")), None)
+    if usage is None:
+        raise HTTPException(status_code=409, detail="Institution not found in count audit")
+    if usage["patient_count"]:
+        raise HTTPException(status_code=409, detail=(
+            f"Institution or its confirmed aliases are referenced by {usage['patient_count']} "
+            "patient record(s). Correct spelling or merge instead."
+        ))
+    if any(entry.get("value") in issue["master_candidates"] for issue in audit["ambiguous"]):
+        raise HTTPException(status_code=409, detail="Ambiguous institution variants require review before deletion")
+    # Plausible, unconfirmed spellings cannot be merged automatically, but
+    # they must prevent an unsafe deletion until an administrator reviews them.
+    if possible_duplicate_institutions(
+        entry.get("value"), [row["name"] for row in audit["unregistered"]], limit=100000
+    ):
+        raise HTTPException(status_code=409, detail="Possible unregistered spelling variants require review before deletion")
     result = await db.institutions.delete_one({"_id": entry["_id"], "value_lower": institution_name.casefold()})
     if result.deleted_count != 1:
         raise HTTPException(status_code=409, detail="Institution changed; refresh and retry")
