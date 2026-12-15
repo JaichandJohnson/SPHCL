@@ -55,7 +55,7 @@ export default function SMOMonthlyReport() {
   return (
     <div className="space-y-4">
       <Card className="space-y-3 p-4">
-        <h2 className="text-lg font-semibold">SMO Monthly Conference Report</h2>
+        <h2 className="text-lg font-semibold">Monthly statistics</h2>
         <p className="text-sm text-slate-600">
           Each completed panel counts once, not once per component test. Positive panel
           components and their counts appear in Remarks. Rabies, Pertussis and
@@ -87,7 +87,7 @@ export default function SMOMonthlyReport() {
           <Card className="p-4">
             <div className="flex flex-wrap gap-4 text-sm">
               <div><strong>Reporting period:</strong> {data.start} to {data.end_exclusive} (end exclusive)</div>
-              <div><strong>Individual results recorded:</strong> {data.total_completed_tests}</div>
+              <div><strong>All records registered during period:</strong> {data.total_registered_records ?? "—"}</div><div><strong>Tests completed during period:</strong> {data.total_completed_tests}</div>
             </div>
             <p className="mt-2 text-xs text-amber-800">
               Review all figures and remarks before circulation. Positive interpretations
