@@ -2531,7 +2531,19 @@ async def list_records(
                       "_lab_text": 0, "_lab_match": 0}},
     ])
     items = await db.records.aggregate(stages).to_list(page_size)
+    institution_values = {str(it.get("requesting_institution") or "").casefold()
+                          for it in items if it.get("requesting_institution")}
+    pending_institutions = set()
+    if institution_values:
+        pending_institutions = {str(d.get("value") or "").casefold()
+                                async for d in db.institutions.find(
+                                    {"value_lower": {"$in": list(institution_values)},
+                                     "status": "pending"}, {"_id": 0, "value": 1})}
     for it in items:
+        it["institution_status"] = (
+            "pending" if str(it.get("requesting_institution") or "").casefold() in pending_institutions
+            else "approved"
+        )
         _serialize_record(it)
     return {"total": total, "page": page, "page_size": page_size, "items": items}
 
