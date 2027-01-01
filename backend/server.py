@@ -886,33 +886,80 @@ def lab_year() -> int:
     return datetime.now(ZoneInfo("Asia/Kolkata")).year
 
 
-async def allocate_dataset_sequence(dataset_key: str) -> tuple[int, int, str]:
-    """Atomic annual rollover and sequence allocation per dataset.
+async def _highest_issued_dataset_sequence(dataset_key: str, year: int) -> int:
+    """Read-only scan of already assigned lab numbers for one dataset and year.
 
-    First rollout preserves the administrator-configured next_number. Future
-    year changes reset the sequence to 1. Concurrent requests cannot both
-    reset the counter because rollover uses a compare-and-set predicate.
+    Use existing patient/sample identifiers as the safety floor before a rollover.
+    Historical records are never modified, and suffixes are parsed by _number_year.
+    """
+    maximum = 0
+    cursor = db.records.find(
+        {"$or": [{"samples.dataset": dataset_key}, {"dataset": dataset_key}]},
+        {"_id": 0, "dataset": 1, "lab_number": 1, "samples": 1},
+    )
+    async for record in cursor:
+        samples = record.get("samples") or [
+            {"dataset": record.get("dataset"), "lab_number": record.get("lab_number")}
+        ]
+        for sample in samples:
+            if not isinstance(sample, dict):
+                continue
+            sample_dataset = normalize_key(
+                sample.get("dataset") or record.get("dataset") or "routine"
+            )
+            if sample_dataset != dataset_key:
+                continue
+            parsed = _number_year(sample.get("lab_number"))
+            if parsed and parsed[1] == year:
+                maximum = max(maximum, parsed[0])
+    return maximum
+
+
+async def _effective_dataset_sequence(ds: dict, year: int) -> int:
+    """Preview the next safe number without changing any database counters."""
+    if (
+        ds.get("sequence_year") == year
+        and ds.get("sequence_verified_year") == year
+    ):
+        return max(1, int(ds.get("next_number") or 1))
+    return (await _highest_issued_dataset_sequence(ds["key"], year)) + 1
+
+
+async def allocate_dataset_sequence(dataset_key: str) -> tuple[int, int, str]:
+    """Allocate one annual number atomically, including first-use recovery.
+
+    Existing deployments may have stamped sequence_year to the current year
+    without resetting next_number. The verified marker ensures that the first
+    allocation with this fix reconciles against numbers actually issued for the
+    current year, even if sequence_year already equals the current year.
     """
     year = lab_year()
     for _ in range(20):
         ds = await get_dataset(dataset_key)
-        previous_year = ds.get("sequence_year")
-        if previous_year is None:
-            await db.datasets.update_one(
-                {"key": ds["key"], "sequence_year": {"$exists": False}},
-                {"$set": {"sequence_year": year}},
-            )
-            continue
-        if int(previous_year) != year:
+        if (
+            ds.get("sequence_year") != year
+            or ds.get("sequence_verified_year") != year
+        ):
+            next_number = await _effective_dataset_sequence(ds, year)
+            # CAS guards the counter against another simultaneous registration.
             changed = await db.datasets.update_one(
-                {"key": ds["key"], "sequence_year": previous_year},
-                {"$set": {"sequence_year": year, "next_number": 1}},
+                {
+                    "key": ds["key"],
+                    "sequence_year": ds.get("sequence_year"),
+                    "sequence_verified_year": ds.get("sequence_verified_year"),
+                    "next_number": ds.get("next_number", 1),
+                },
+                {"$set": {
+                    "sequence_year": year,
+                    "sequence_verified_year": year,
+                    "next_number": next_number,
+                }},
             )
             if changed.modified_count:
                 continue
             continue
         updated = await db.datasets.find_one_and_update(
-            {"key": ds["key"], "sequence_year": year},
+            {"key": ds["key"], "sequence_year": year, "sequence_verified_year": year},
             {"$inc": {"next_number": 1}},
             return_document=ReturnDocument.AFTER,
             projection={"_id": 0},
@@ -1129,14 +1176,14 @@ async def preview_lab_number(
     year_suffix = str(year)[-2:]
 
     if key == "mr_surveillance":
-        sequence = int(ds.get("next_number", 1))
+        sequence = await _effective_dataset_sequence(ds, year)
         return {
             "display": f"WM S/T/U/N {sequence}/{year_suffix}",
             "note": "One patient sequence; prefix depends on specimen",
         }
 
     if key == "rabies":
-        sequence = int(ds.get("next_number", 1))
+        sequence = await _effective_dataset_sequence(ds, year)
         return {
             "display": (
                 "RC/RB/RT/RS/RCS/RP/RSR "
@@ -1146,19 +1193,44 @@ async def preview_lab_number(
         }
 
     if key == "pertussis":
-        sequence = int(ds.get("next_number", 1))
+        sequence = await _effective_dataset_sequence(ds, year)
         prefix = str(ds.get("prefix") or "WP").strip()
         return {
             "display": f"{prefix} S/NP {sequence}",
             "note": "S=Serum, NP=Nasopharyngeal Swab",
         }
 
-    sequence = int(ds.get("next_number", 1))
+    sequence = await _effective_dataset_sequence(ds, year)
     prefix = str(ds.get("prefix") or "").strip()
     return {
         "display": f"{prefix} {sequence}".strip(),
         "note": "",
     }
+
+@api_router.get("/lab-number/annual-status")
+async def annual_lab_number_status(user=Depends(require_master_access)):
+    """Read-only dataset sequence diagnostics; no patient identifiers returned."""
+    year = lab_year()
+    datasets = await db.datasets.find(
+        {}, {"_id": 0, "key": 1, "name": 1, "prefix": 1,
+             "sequence_year": 1, "sequence_verified_year": 1, "next_number": 1}
+    ).sort("key", 1).to_list(200)
+    rows = []
+    for ds in datasets:
+        highest = await _highest_issued_dataset_sequence(ds["key"], year)
+        expected = await _effective_dataset_sequence(ds, year)
+        rows.append({
+            "dataset": ds["key"],
+            "year": year,
+            "sequence_year": ds.get("sequence_year"),
+            "verified_year": ds.get("sequence_verified_year"),
+            "stored_next_number": ds.get("next_number"),
+            "highest_issued_this_year": highest,
+            "effective_next_number": expected,
+            "review_existing_2027_numbers": bool(highest and year == 2027),
+        })
+    return {"year": year, "read_only": True, "datasets": rows}
+
 
 # ---------- Startup ----------
 @app.on_event("startup")
