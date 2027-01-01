@@ -1207,31 +1207,6 @@ async def preview_lab_number(
         "note": "",
     }
 
-@api_router.get("/lab-number/annual-status")
-async def annual_lab_number_status(user=Depends(require_master_access)):
-    """Read-only dataset sequence diagnostics; no patient identifiers returned."""
-    year = lab_year()
-    datasets = await db.datasets.find(
-        {}, {"_id": 0, "key": 1, "name": 1, "prefix": 1,
-             "sequence_year": 1, "sequence_verified_year": 1, "next_number": 1}
-    ).sort("key", 1).to_list(200)
-    rows = []
-    for ds in datasets:
-        highest = await _highest_issued_dataset_sequence(ds["key"], year)
-        expected = await _effective_dataset_sequence(ds, year)
-        rows.append({
-            "dataset": ds["key"],
-            "year": year,
-            "sequence_year": ds.get("sequence_year"),
-            "verified_year": ds.get("sequence_verified_year"),
-            "stored_next_number": ds.get("next_number"),
-            "highest_issued_this_year": highest,
-            "effective_next_number": expected,
-            "review_existing_2027_numbers": bool(highest and year == 2027),
-        })
-    return {"year": year, "read_only": True, "datasets": rows}
-
-
 # ---------- Startup ----------
 @app.on_event("startup")
 async def seed_defaults():
@@ -1521,6 +1496,31 @@ async def require_master_access(
         )
 
     return user
+
+
+@api_router.get("/lab-number/annual-status")
+async def annual_lab_number_status(user=Depends(require_master_access)):
+    """Read-only dataset sequence diagnostics; no patient identifiers returned."""
+    year = lab_year()
+    datasets = await db.datasets.find(
+        {}, {"_id": 0, "key": 1, "name": 1, "prefix": 1,
+             "sequence_year": 1, "sequence_verified_year": 1, "next_number": 1}
+    ).sort("key", 1).to_list(200)
+    rows = []
+    for ds in datasets:
+        highest = await _highest_issued_dataset_sequence(ds["key"], year)
+        expected = await _effective_dataset_sequence(ds, year)
+        rows.append({
+            "dataset": ds["key"],
+            "year": year,
+            "sequence_year": ds.get("sequence_year"),
+            "verified_year": ds.get("sequence_verified_year"),
+            "stored_next_number": ds.get("next_number"),
+            "highest_issued_this_year": highest,
+            "effective_next_number": expected,
+            "review_existing_2027_numbers": bool(highest and year == 2027),
+        })
+    return {"year": year, "read_only": True, "datasets": rows}
 
 
 @api_router.get("/master/status")
