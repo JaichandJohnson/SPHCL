@@ -52,11 +52,24 @@ def plan_registered_test_removal(record, sample_id, test_id, confirm_lab_number,
         raise TestRemovalError(
             "This test belongs to an assigned panel. Review the panel assignment before removing a component."
         )
-    if target.get("assigned_panels"):
-        # Conservative: a panel member can be hidden behind older source formats.
-        raise TestRemovalError(
-            "This sample has assigned panels. Review its panel memberships before removing an individual test."
-        )
+    # Other panels on the same sample should not prevent correction of an
+    # unrelated standalone test. The saved panel membership includes its
+    # component test names; fail closed if an old panel has no component list.
+    test_name = str(test.get("test") or "").strip().casefold()
+    for panel in target.get("assigned_panels") or []:
+        if not isinstance(panel, dict):
+            raise TestRemovalError("Unrecognized panel association requires review before test removal")
+        members = panel.get("tests")
+        if not isinstance(members, list) or not members:
+            raise TestRemovalError(
+                "A panel membership has no stored component list. Review the panel before removing this test."
+            )
+        if test_name in {str(name or "").strip().casefold() for name in members}:
+            raise TestRemovalError(
+                "This test is a component of the assigned panel "
+                f"'{panel.get('panel_name') or 'Unnamed panel'}'. "
+                "Remove or correct the panel assignment first."
+            )
     snapshot = deepcopy(test)
     target["tests"] = [t for t in tests if str(t.get("id")) != str(test_id)]
     return snapshot, samples, target
