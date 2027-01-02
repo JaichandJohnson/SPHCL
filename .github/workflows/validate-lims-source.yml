@@ -7,6 +7,11 @@ on:
       - "backend/**"
       - "frontend/src/**"
       - ".github/workflows/validate-lims-source.yml"
+  pull_request:
+    paths:
+      - "backend/**"
+      - "frontend/src/**"
+      - ".github/workflows/validate-lims-source.yml"
   workflow_dispatch:
 
 permissions:
@@ -31,6 +36,7 @@ jobs:
           python -m unittest discover -s backend -p 'test_smo_monthly_report.py' -v
           python -m unittest discover -s backend -p 'test_smo_date_ranges.py' -v
           python -m unittest discover -s backend -p 'test_report_validations.py' -v
+          python -m unittest discover -s backend -p 'test_admin_test_removal.py' -v
 
   validate-frontend:
     runs-on: ubuntu-latest
