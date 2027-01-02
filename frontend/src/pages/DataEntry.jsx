@@ -258,6 +258,7 @@ export default function DataEntry() {
   const [sampleRemovalReason, setSampleRemovalReason] = useState("");
   const [sampleRemovalConfirmation, setSampleRemovalConfirmation] = useState("");
   const [sampleRemovalHistory, setSampleRemovalHistory] = useState([]);
+  const [testRemovalHistory, setTestRemovalHistory] = useState([]);
   const [removingSample, setRemovingSample] = useState(false);
   const [testRemovalTarget, setTestRemovalTarget] = useState(null);
   const [testRemovalReason, setTestRemovalReason] = useState("");
@@ -349,6 +350,7 @@ export default function DataEntry() {
     setPatientMatches([]);
     setNextLabNumber(null);
     setSampleRemovalHistory([]);
+    setTestRemovalHistory([]);
     setSampleRemovalTarget(null);
     setTestRemovalTarget(null);
 
@@ -395,6 +397,7 @@ export default function DataEntry() {
           setForm(loadedForm);
           setExistingBackdateAudit(record.admin_backdate_registration || null);
           setSampleRemovalHistory(Array.isArray(record.sample_removal_history) ? record.sample_removal_history : []);
+          setTestRemovalHistory(Array.isArray(record.test_removal_history) ? record.test_removal_history : []);
         }
         if (!cancelled) setFormReady(true);
       } catch (error) {
@@ -1716,6 +1719,21 @@ export default function DataEntry() {
                 </table>
               </div>
             </div>
+            {id && masterUnlocked && testRemovalHistory.length > 0 && (
+              <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <div className="text-sm font-semibold text-slate-800">Administrator test removal history</div>
+                <div className="mt-2 space-y-2">
+                  {testRemovalHistory.map((entry, index) => (
+                    <div key={entry.id || index} className="rounded border bg-white p-2 text-xs">
+                      <div className="font-semibold">{entry.test_name} — {entry.lab_number}</div>
+                      <div>Removed: {entry.removed_at ? new Date(entry.removed_at).toLocaleString() : "Unknown time"}</div>
+                      <div>By: {entry.removed_by_email || entry.removed_by_user_id || "Unknown"}</div>
+                      <div className="whitespace-pre-wrap">Reason: {entry.reason || "Not recorded"}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
             {id && masterUnlocked && sampleRemovalHistory.length > 0 && (
               <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3">
                 <div className="text-sm font-semibold text-slate-800">Administrator sample removal history</div>
