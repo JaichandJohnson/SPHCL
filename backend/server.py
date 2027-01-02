@@ -2668,9 +2668,18 @@ def _protect_existing_samples(existing_samples, submitted_samples):
         for tid, old_test in old_tests.items():
             new_test = new_tests.get(tid)
             if new_test is None:
-                if _has_recorded_result(old_test):
-                    raise HTTPException(status_code=409, detail=f"Test '{old_test.get('test')}' has recorded results and cannot be removed")
-                continue
+                # Registered tests must be removed using the audited
+                # administrator-only endpoint, not an ordinary record save.
+                # A visible Pending label is not proof that the stored test has
+                # no dates, remarks, panel link, or issued-report dependency.
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"Use Administrator — Remove assigned test for "
+                        f"'{old_test.get('test')}', after saving any result "
+                        "corrections and reloading the record."
+                    ),
+                )
             if _has_recorded_result(old_test):
                 if str(old_test.get("test") or "").casefold() != str(new_test.get("test") or "").casefold():
                     raise HTTPException(status_code=409, detail="Cannot change the identity of a test with recorded results")
