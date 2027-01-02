@@ -175,6 +175,16 @@ const epidSuffix = (fullValue, dataset, district) => {
   return value;
 };
 
+// Permit visually identical stored test names despite legacy Unicode and
+// whitespace, while preserving backend verification of the unique test ID.
+const normalizeTestConfirmationName = (value) =>
+  String(value ?? "")
+    .normalize("NFKC")
+    .replace(/[\u200B-\u200D\u2060\uFEFF]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLocaleLowerCase("en-US");
+
 const normalizeTest = (test, recordResultDate = "") => ({
   id: test.id || makeId("test"),
   test: test.test || test.name || "",
@@ -1066,8 +1076,14 @@ export default function DataEntry() {
       toast.error("Laboratory number does not match. Type the exact lab number shown at the top of this dialog.");
       return;
     }
-    if (testRemovalNameConfirmation.trim() !== String(target.name || "").trim()) {
-      toast.error("Test name does not match. Type the exact test name shown at the top of this dialog.");
+    const savedTestName = String(testRemovalEligibility?.test_name || "");
+    if (!savedTestName ||
+        normalizeTestConfirmationName(testRemovalNameConfirmation) !==
+        normalizeTestConfirmationName(savedTestName)) {
+      toast.error(
+        "Test-name confirmation does not match the assigned saved test. " +
+        "Check that the full name is entered."
+      );
       return;
     }
     setRemovingTest(true);
@@ -1079,7 +1095,7 @@ export default function DataEntry() {
         {
           reason: testRemovalReason.trim(),
           confirm_lab_number: testRemovalLabConfirmation.trim(),
-          confirm_test_name: testRemovalNameConfirmation.trim(),
+          confirm_test_name: savedTestName,
           expected_updated_at: form.expected_updated_at,
           acknowledge_report_revision: Boolean(testRemovalEligibility.requires_report_revision_ack &&
             testRemovalReportAcknowledged),
@@ -2034,7 +2050,7 @@ export default function DataEntry() {
             <DialogTitle>Administrator — Remove assigned test</DialogTitle>
           </DialogHeader>
           <p className="text-sm">
-            Remove <strong>{testRemovalTarget?.name}</strong> from
+            Remove <strong>{testRemovalEligibility?.test_name || testRemovalTarget?.name}</strong> from
             sample <strong>{testRemovalTarget?.labNumber}</strong>?
             All other tests and the laboratory number will be retained.
           </p>
@@ -2112,13 +2128,15 @@ export default function DataEntry() {
             <Label>Type the exact test name</Label>
             <Input value={testRemovalNameConfirmation}
               onChange={(event) => setTestRemovalNameConfirmation(event.target.value)}
-              placeholder={testRemovalTarget?.name || ""}
+              placeholder={testRemovalEligibility?.test_name || testRemovalTarget?.name || ""}
               autoComplete="off"
               disabled={removingTest}/>
             {testRemovalNameConfirmation.trim() && (
-              <p className={testRemovalNameConfirmation.trim() === String(testRemovalTarget?.name || "").trim()
+              <p className={normalizeTestConfirmationName(testRemovalNameConfirmation) ===
+                normalizeTestConfirmationName(testRemovalEligibility?.test_name || testRemovalTarget?.name)
                 ? "mt-1 text-xs text-green-700" : "mt-1 text-xs text-red-700"}>
-                {testRemovalNameConfirmation.trim() === String(testRemovalTarget?.name || "").trim()
+                {normalizeTestConfirmationName(testRemovalNameConfirmation) ===
+                normalizeTestConfirmationName(testRemovalEligibility?.test_name || testRemovalTarget?.name)
                   ? "Test name matches."
                   : "Test name does not match the assigned test. Check spacing and characters."}
               </p>
