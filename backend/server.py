@@ -3519,8 +3519,13 @@ async def admin_remove_registered_test(
         "test_name": removed.get("test"),
         "test_snapshot": removed,
     }
+    # The full samples snapshot is part of the atomic predicate, so a
+    # concurrent result correction cannot be deleted even if it did not
+    # update updated_at. No record fields outside this single sample's tests
+    # are modified except compatibility fields and the removal audit.
     result = await db.records.update_one(
-        {"id": rid, "updated_at": existing.get("updated_at")},
+        {"id": rid, "updated_at": existing.get("updated_at"),
+         "samples": existing.get("samples", [])},
         {
             "$set": {
                 "samples": remaining_samples,
