@@ -103,6 +103,36 @@ class TestAdminTestRemoval(unittest.TestCase):
         self.assertTrue(any("Result date" in s for s in check["reasons"]))
         self.assertTrue(any("Test remarks" in s for s in check["reasons"]))
 
+    def test_acknowledged_report_snapshot_removal_preserves_patient(self):
+        rec = example(result1="Pending")
+        rec["report_reference_snapshot"] = [
+            {"dataset": "routine", "test": "Cytomegalovirus PCR"}
+        ]
+        rec["report_reference_issued_at"] = "2027-01-02T10:00:00+00:00"
+        check = review_registered_test_removal(rec, "sample-1", "cmv")
+        self.assertTrue(check["eligible"])
+        self.assertTrue(check["requires_report_revision_ack"])
+        with self.assertRaises(TestRemovalError):
+            self.remove(rec)
+        removed, samples, affected = plan_registered_test_removal(
+            rec, "sample-1", "cmv", "MDS 1/27", "Cytomegalovirus PCR",
+            acknowledge_report_revision=True
+        )
+        self.assertEqual(removed["test"], "Cytomegalovirus PCR")
+        self.assertEqual(affected["lab_number"], "MDS 1/27")
+        self.assertEqual(len(samples[0]["tests"]), 1)
+        self.assertEqual(len(rec["samples"][0]["tests"]), 2)
+        self.assertEqual(len(rec["report_reference_snapshot"]), 1)
+
+    def test_report_acknowledgement_does_not_override_actual_result(self):
+        rec = example(result1="Positive")
+        rec["report_reference_snapshot"] = []
+        with self.assertRaises(TestRemovalError):
+            plan_registered_test_removal(
+                rec, "sample-1", "cmv", "MDS 1/27",
+                "Cytomegalovirus PCR", acknowledge_report_revision=True
+            )
+
     def test_only_test_protection(self):
         rec = example()
         rec["samples"][0]["tests"].pop()

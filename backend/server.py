@@ -3505,6 +3505,7 @@ class AdminTestRemovalPayload(BaseModel):
     confirm_lab_number: str = Field(min_length=1, max_length=100)
     confirm_test_name: str = Field(min_length=1, max_length=300)
     expected_updated_at: str = Field(min_length=1)
+    acknowledge_report_revision: bool = False
 
 
 @api_router.post("/records/{rid}/samples/{sample_id}/tests/{test_id}/admin-remove")
@@ -3528,14 +3529,20 @@ async def admin_remove_registered_test(
     try:
         removed, remaining_samples, affected_sample = plan_registered_test_removal(
             existing, sample_id, test_id,
-            payload.confirm_lab_number, payload.confirm_test_name
+            payload.confirm_lab_number, payload.confirm_test_name,
+            acknowledge_report_revision=payload.acknowledge_report_revision,
         )
     except TestRemovalError as error:
         raise HTTPException(status_code=error.status_code, detail=str(error)) from error
 
     timestamp = now_iso()
+    report_snapshot_present = (
+        "report_reference_snapshot" in existing or
+        bool(existing.get("report_reference_issued_at"))
+    )
+    event_id = f"test_removal_{uuid.uuid4().hex}"
     event = {
-        "id": f"test_removal_{uuid.uuid4().hex}",
+        "id": event_id,
         "removed_at": timestamp,
         "removed_by_user_id": user["user_id"],
         "removed_by_email": user.get("email") or "",
@@ -3545,22 +3552,45 @@ async def admin_remove_registered_test(
         "test_id": test_id,
         "test_name": removed.get("test"),
         "test_snapshot": removed,
+        "report_reference_snapshot_existed": report_snapshot_present,
+        "report_revision_acknowledged": bool(payload.acknowledge_report_revision),
     }
-    # The full samples snapshot is part of the atomic predicate, so a
-    # concurrent result correction cannot be deleted even if it did not
-    # update updated_at. No record fields outside this single sample's tests
-    # are modified except compatibility fields and the removal audit.
+    updates = {
+        "samples": remaining_samples,
+        "updated_at": timestamp,
+        **_legacy_from_samples(remaining_samples),
+    }
+    if report_snapshot_present:
+        # Preserve the original frozen report references and full previous
+        # laboratory test list for later clinical/audit review.
+        event["prior_report_context"] = {
+            "report_reference_snapshot": copy.deepcopy(existing.get("report_reference_snapshot")),
+            "report_reference_issued_at": existing.get("report_reference_issued_at"),
+            "report_reference_issued_by": existing.get("report_reference_issued_by"),
+            "samples_before_correction": copy.deepcopy(existing.get("samples") or []),
+        }
+        updates.update({
+            "report_revision_required": True,
+            "report_revision_marked_at": timestamp,
+            "report_revision_marked_by": user["user_id"],
+            "report_revision_trigger_event_id": event_id,
+            "report_revision_reason": payload.reason.strip(),
+        })
+    # Compare-and-swap protects against edits to the samples AND against a
+    # concurrent first report issue, which does not update updated_at.
+    selector = {
+        "id": rid,
+        "updated_at": existing.get("updated_at"),
+        "samples": existing.get("samples", []),
+        "report_reference_snapshot": (
+            existing["report_reference_snapshot"]
+            if "report_reference_snapshot" in existing
+            else {"$exists": False}
+        ),
+    }
     result = await db.records.update_one(
-        {"id": rid, "updated_at": existing.get("updated_at"),
-         "samples": existing.get("samples", [])},
-        {
-            "$set": {
-                "samples": remaining_samples,
-                "updated_at": timestamp,
-                **_legacy_from_samples(remaining_samples),
-            },
-            "$push": {"test_removal_history": event},
-        },
+        selector,
+        {"$set": updates, "$push": {"test_removal_history": event}},
     )
     if result.matched_count != 1:
         raise HTTPException(status_code=409, detail="Record changed; reload and retry")
@@ -3571,6 +3601,7 @@ async def admin_remove_registered_test(
         "lab_number": affected_sample.get("lab_number"),
         "remaining_tests": len(affected_sample.get("tests") or []),
         "audit_event_id": event["id"],
+        "report_revision_required": report_snapshot_present,
         "updated_at": timestamp,
     }
 

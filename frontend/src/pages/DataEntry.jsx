@@ -262,6 +262,8 @@ export default function DataEntry() {
   const [removingSample, setRemovingSample] = useState(false);
   const [testRemovalTarget, setTestRemovalTarget] = useState(null);
   const [testRemovalEligibility, setTestRemovalEligibility] = useState(null);
+  const [testRemovalReportAcknowledged, setTestRemovalReportAcknowledged] = useState(false);
+  const [reportRevisionRequired, setReportRevisionRequired] = useState(false);
   const [testRemovalChecking, setTestRemovalChecking] = useState(false);
   const [testRemovalReason, setTestRemovalReason] = useState("");
   const [testRemovalLabConfirmation, setTestRemovalLabConfirmation] = useState("");
@@ -355,6 +357,7 @@ export default function DataEntry() {
     setTestRemovalHistory([]);
     setSampleRemovalTarget(null);
     setTestRemovalTarget(null);
+    setReportRevisionRequired(false);
 
     const load = async () => {
       try {
@@ -400,6 +403,7 @@ export default function DataEntry() {
           setExistingBackdateAudit(record.admin_backdate_registration || null);
           setSampleRemovalHistory(Array.isArray(record.sample_removal_history) ? record.sample_removal_history : []);
           setTestRemovalHistory(Array.isArray(record.test_removal_history) ? record.test_removal_history : []);
+          setReportRevisionRequired(Boolean(record.report_revision_required));
         }
         if (!cancelled) setFormReady(true);
       } catch (error) {
@@ -1019,6 +1023,7 @@ export default function DataEntry() {
     setTestRemovalLabConfirmation("");
     setTestRemovalNameConfirmation("");
     setTestRemovalEligibility(null);
+    setTestRemovalReportAcknowledged(false);
     setTestRemovalChecking(true);
     try {
       const response = await api.get(
@@ -1040,7 +1045,8 @@ export default function DataEntry() {
 
   const confirmAdminTestRemoval = async () => {
     const target = testRemovalTarget;
-    if (!id || !target || removingTest || !testRemovalEligibility?.eligible) return;
+    if (!id || !target || removingTest || !testRemovalEligibility?.eligible ||
+        (testRemovalEligibility.requires_report_revision_ack && !testRemovalReportAcknowledged)) return;
     if (isDirty) {
       toast.error("Save or discard other changes before removing a test.");
       return;
@@ -1062,6 +1068,8 @@ export default function DataEntry() {
           confirm_lab_number: testRemovalLabConfirmation.trim(),
           confirm_test_name: testRemovalNameConfirmation.trim(),
           expected_updated_at: form.expected_updated_at,
+          acknowledge_report_revision: Boolean(testRemovalEligibility.requires_report_revision_ack &&
+            testRemovalReportAcknowledged),
         }
       );
       toast.success("Test removed with audit history; all other tests retained.");
@@ -1739,6 +1747,14 @@ export default function DataEntry() {
                 </table>
               </div>
             </div>
+            {id && reportRevisionRequired && (
+              <div className="mt-4 rounded border border-amber-400 bg-amber-50 p-3 text-sm text-amber-900">
+                <strong>Individual report revision required.</strong>
+                A previously issued or snapshotted report was affected by an
+                administrator test correction. Review any distributed copy and
+                issue the corrected report with the amendment notice.
+              </div>
+            )}
             {id && masterUnlocked && testRemovalHistory.length > 0 && (
               <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3">
                 <div className="text-sm font-semibold text-slate-800">Administrator test removal history</div>
@@ -2035,6 +2051,22 @@ export default function DataEntry() {
                 This check reads the saved database record; it does not remove the test.</p>
             </div>
           )}
+          {testRemovalEligibility?.requires_report_revision_ack && (
+            <label className="flex items-start gap-2 rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+              <input type="checkbox" className="mt-1"
+                checked={testRemovalReportAcknowledged}
+                onChange={(event) => setTestRemovalReportAcknowledged(event.target.checked)}
+                disabled={removingTest} />
+              <span>
+                <strong>Confirm report revision obligation.</strong>
+                A report reference snapshot was previously saved for this patient.
+                I understand that a previously distributed report may include the
+                incorrectly assigned test. I will review, withdraw/supersede as
+                applicable, and reissue the corrected report. The previous report
+                reference snapshot and test record will remain in the audit history.
+              </span>
+            </label>
+          )}
           <div>
             <Label>Reason for removal (at least 10 characters)</Label>
             <Textarea value={testRemovalReason} rows={3} maxLength={1000}
@@ -2060,7 +2092,9 @@ export default function DataEntry() {
             <Button variant="outline" type="button"
               onClick={() => setTestRemovalTarget(null)} disabled={removingTest}>Cancel</Button>
             <Button variant="destructive" type="button" onClick={confirmAdminTestRemoval}
-              disabled={removingTest || testRemovalChecking || !testRemovalEligibility?.eligible || testRemovalReason.trim().length < 10 ||
+              disabled={removingTest || testRemovalChecking || !testRemovalEligibility?.eligible ||
+                (testRemovalEligibility.requires_report_revision_ack && !testRemovalReportAcknowledged) ||
+                testRemovalReason.trim().length < 10 ||
                 testRemovalLabConfirmation.trim() !== testRemovalTarget?.labNumber ||
                 testRemovalNameConfirmation.trim() !== testRemovalTarget?.name}>
               {removingTest ? "Removing…" : "Remove assigned test"}

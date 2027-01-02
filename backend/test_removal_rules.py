@@ -37,8 +37,8 @@ def review_registered_test_removal(record, sample_id, test_id):
         raise TestRemovalError("Selected test was not found", 404)
 
     reasons = []
-    if report_issued:
-        reasons.append("A patient report has already been issued or snapshotted.")
+    # A report snapshot requires a separately acknowledged, auditable revision;
+    # it is not by itself evidence of an active test result.
     if len(sample.get("tests") or []) <= 1:
         reasons.append("This is the only test on the registered sample.")
     for field, label in (("result1", "Primary result"), ("result2", "Additional result")):
@@ -63,6 +63,13 @@ def review_registered_test_removal(record, sample_id, test_id):
                            + str(panel.get("panel_name") or "(unnamed)") + ".")
     return {
         "eligible": not reasons,
+        "requires_report_revision_ack": report_issued,
+        "report_revision_warning": (
+            "An individual report reference snapshot already exists. "
+            "The original report must be treated as superseded; "
+            "review and reissue a corrected report if it was distributed."
+            if report_issued else None
+        ),
         "reasons": list(dict.fromkeys(reasons)),
         "pending": _pending_only(test),
         "stored_result_status": "Pending" if any(
@@ -74,7 +81,7 @@ def review_registered_test_removal(record, sample_id, test_id):
     }
 
 
-def plan_registered_test_removal(record, sample_id, test_id, confirm_lab_number, confirm_test_name):
+def plan_registered_test_removal(record, sample_id, test_id, confirm_lab_number, confirm_test_name, acknowledge_report_revision=False):
     """Return (removed_test, updated_samples, sample) without mutating record."""
     samples = deepcopy(record.get("samples") or [])
     target = next((s for s in samples if str(s.get("id")) == str(sample_id)), None)
@@ -91,6 +98,11 @@ def plan_registered_test_removal(record, sample_id, test_id, confirm_lab_number,
     review = review_registered_test_removal(record, sample_id, test_id)
     if not review["eligible"]:
         raise TestRemovalError("Test removal blocked: " + "; ".join(review["reasons"]))
+    if review["requires_report_revision_ack"] and not acknowledge_report_revision:
+        raise TestRemovalError(
+            "A report was previously generated or snapshotted. "
+            "Acknowledge the report correction/reissue obligation before removing this test."
+        )
     snapshot = deepcopy(test)
     target["tests"] = [t for t in tests if str(t.get("id")) != str(test_id)]
     return snapshot, samples, target
