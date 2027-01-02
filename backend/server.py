@@ -25,7 +25,7 @@ from institution_names import (canonical_institution, institution_key, CANONICAL
 from institution_reconciliation import reconcile_institution_counts
 from backup_service import register_backup, perform_backup
 from sample_removal_rules import SampleRemovalError, plan_registered_sample_removal
-from test_removal_rules import TestRemovalError, plan_registered_test_removal
+from test_removal_rules import TestRemovalError, plan_registered_test_removal, review_registered_test_removal
 from smo_report import aggregate as aggregate_smo, month_bounds as smo_month_bounds
 from smo_report_export import build_pptx as build_smo_pptx, build_xlsx as build_smo_xlsx
 from report_validations import performed_assay_in_period, tat_point_in_date_range, suspicious_tat_days
@@ -2668,9 +2668,18 @@ def _protect_existing_samples(existing_samples, submitted_samples):
         for tid, old_test in old_tests.items():
             new_test = new_tests.get(tid)
             if new_test is None:
-                if _has_recorded_result(old_test):
-                    raise HTTPException(status_code=409, detail=f"Test '{old_test.get('test')}' has recorded results and cannot be removed")
-                continue
+                # Registered tests must be removed using the audited
+                # administrator-only endpoint, not an ordinary record save.
+                # A visible Pending label is not proof that the stored test has
+                # no dates, remarks, panel link, or issued-report dependency.
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"Use Administrator — Remove assigned test for "
+                        f"'{old_test.get('test')}', after saving any result "
+                        "corrections and reloading the record."
+                    ),
+                )
             if _has_recorded_result(old_test):
                 if str(old_test.get("test") or "").casefold() != str(new_test.get("test") or "").casefold():
                     raise HTTPException(status_code=409, detail="Cannot change the identity of a test with recorded results")
@@ -3471,6 +3480,24 @@ async def admin_remove_registered_sample(
         'audit_event_id': removal_event['id'],
         'updated_at': timestamp,
     }
+
+
+@api_router.get("/records/{rid}/samples/{sample_id}/tests/{test_id}/admin-remove-check")
+async def admin_check_registered_test_removal(
+    rid: str,
+    sample_id: str,
+    test_id: str,
+    user=Depends(require_master_access),
+):
+    """Read-only eligibility check for administrators, with specific blockers."""
+    existing = await db.records.find_one({"id": rid}, {"_id": 0})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Patient record not found")
+    try:
+        review = review_registered_test_removal(existing, sample_id, test_id)
+    except TestRemovalError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    return {**review, "read_only": True}
 
 
 class AdminTestRemovalPayload(BaseModel):

@@ -22,12 +22,60 @@ def _pending_only(test):
     ).strip()
 
 
+def review_registered_test_removal(record, sample_id, test_id):
+    """Read-only eligibility preview with all blocking reasons; no patient changes."""
+    report_issued = bool(record.get("report_reference_issued_at")) or (
+        "report_reference_snapshot" in record
+    )
+    sample = next((s for s in record.get("samples") or []
+                   if str(s.get("id")) == str(sample_id)), None)
+    if sample is None:
+        raise TestRemovalError("Registered sample not found", 404)
+    test = next((t for t in sample.get("tests") or []
+                 if str(t.get("id")) == str(test_id)), None)
+    if test is None:
+        raise TestRemovalError("Selected test was not found", 404)
+
+    reasons = []
+    if report_issued:
+        reasons.append("A patient report has already been issued or snapshotted.")
+    if len(sample.get("tests") or []) <= 1:
+        reasons.append("This is the only test on the registered sample.")
+    for field, label in (("result1", "Primary result"), ("result2", "Additional result")):
+        value = str(test.get(field) or "").strip()
+        if value and value.casefold() != "pending":
+            reasons.append(f"{label} is still recorded.")
+    if str(test.get("result_date") or "").strip():
+        reasons.append("Result date is still saved.")
+    if str(test.get("remarks") or "").strip():
+        reasons.append("Test remarks are still saved.")
+
+    if any(str(source.get("type") or "").casefold() == "panel"
+           for source in test.get("sources") or [] if isinstance(source, dict)):
+        reasons.append("The test has a direct panel source.")
+    name = str(test.get("test") or "").strip().casefold()
+    for panel in sample.get("assigned_panels") or []:
+        if not isinstance(panel, dict) or not panel.get("tests"):
+            reasons.append("A panel assignment has missing component information.")
+            continue
+        if name in {str(t or "").strip().casefold() for t in panel["tests"]}:
+            reasons.append("The test belongs to assigned panel "
+                           + str(panel.get("panel_name") or "(unnamed)") + ".")
+    return {
+        "eligible": not reasons,
+        "reasons": list(dict.fromkeys(reasons)),
+        "pending": _pending_only(test),
+        "stored_result_status": "Pending" if any(
+            str(test.get(key) or "").strip().casefold() == "pending"
+            for key in ("result1", "result2")
+        ) else "Blank",
+        "lab_number": sample.get("lab_number"),
+        "test_name": test.get("test"),
+    }
+
+
 def plan_registered_test_removal(record, sample_id, test_id, confirm_lab_number, confirm_test_name):
     """Return (removed_test, updated_samples, sample) without mutating record."""
-    if record.get("report_reference_issued_at") or "report_reference_snapshot" in record:
-        raise TestRemovalError(
-            "A report was already issued. Use the formal report correction workflow before test removal."
-        )
     samples = deepcopy(record.get("samples") or [])
     target = next((s for s in samples if str(s.get("id")) == str(sample_id)), None)
     if target is None:
@@ -40,23 +88,9 @@ def plan_registered_test_removal(record, sample_id, test_id, confirm_lab_number,
         raise TestRemovalError("Selected test was not found", 404)
     if str(test.get("test") or "").strip() != str(confirm_test_name or "").strip():
         raise TestRemovalError("Test-name confirmation does not match")
-    if len(tests) <= 1:
-        raise TestRemovalError("Cannot remove the only test on a registered sample")
-    if not _pending_only(test):
-        raise TestRemovalError(
-            "Test still has a recorded result, result date, or remarks. Clear these through the authorized administrator result correction, save, and reload before removal."
-        )
-    if any(str(source.get("type") or "").lower() == "panel"
-           for source in (test.get("sources") or [])
-           if isinstance(source, dict)):
-        raise TestRemovalError(
-            "This test belongs to an assigned panel. Review the panel assignment before removing a component."
-        )
-    if target.get("assigned_panels"):
-        # Conservative: a panel member can be hidden behind older source formats.
-        raise TestRemovalError(
-            "This sample has assigned panels. Review its panel memberships before removing an individual test."
-        )
+    review = review_registered_test_removal(record, sample_id, test_id)
+    if not review["eligible"]:
+        raise TestRemovalError("Test removal blocked: " + "; ".join(review["reasons"]))
     snapshot = deepcopy(test)
     target["tests"] = [t for t in tests if str(t.get("id")) != str(test_id)]
     return snapshot, samples, target

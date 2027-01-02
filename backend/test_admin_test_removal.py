@@ -1,6 +1,6 @@
 import unittest
 
-from test_removal_rules import TestRemovalError, plan_registered_test_removal
+from test_removal_rules import TestRemovalError, plan_registered_test_removal, review_registered_test_removal
 
 
 def example(result1="", result2="", result_date=None, remarks="", panels=None, sources=None):
@@ -70,6 +70,38 @@ class TestAdminTestRemoval(unittest.TestCase):
             self.remove(example(sources=[{"type": "panel", "id": "p1"}]))
         with self.assertRaises(TestRemovalError):
             self.remove(example(panels=[{"panel_id": "p1"}]))
+
+    def test_unrelated_panel_does_not_block_removal(self):
+        rec = example(
+            result1="Pending",
+            panels=[{"panel_id": "p1", "panel_name": "Other panel", "tests": ["Other PCR"]}],
+        )
+        self.assertTrue(review_registered_test_removal(rec, "sample-1", "cmv")["eligible"])
+        self.assertEqual(len(self.remove(rec)[1][0]["tests"]), 1)
+
+    def test_selected_panel_component_is_blocked(self):
+        rec = example(panels=[{
+            "panel_id": "p1", "panel_name": "CMV panel", "tests": ["Cytomegalovirus PCR"]
+        }])
+        check = review_registered_test_removal(rec, "sample-1", "cmv")
+        self.assertFalse(check["eligible"])
+        self.assertTrue(any("CMV panel" in reason for reason in check["reasons"]))
+        with self.assertRaises(TestRemovalError):
+            self.remove(rec)
+
+    def test_pending_is_not_a_result_blocker(self):
+        rec = example(result1="Pending", result2="pending")
+        check = review_registered_test_removal(rec, "sample-1", "cmv")
+        self.assertEqual(check["stored_result_status"], "Pending")
+        self.assertTrue(check["eligible"])
+
+    def test_reports_all_other_blockers(self):
+        rec = example(result1="Positive", result_date="2027-01-02", remarks="Recorded")
+        check = review_registered_test_removal(rec, "sample-1", "cmv")
+        self.assertFalse(check["eligible"])
+        self.assertTrue(any("Primary result" in s for s in check["reasons"]))
+        self.assertTrue(any("Result date" in s for s in check["reasons"]))
+        self.assertTrue(any("Test remarks" in s for s in check["reasons"]))
 
     def test_only_test_protection(self):
         rec = example()
