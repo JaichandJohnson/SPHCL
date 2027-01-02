@@ -350,6 +350,14 @@ export default function ReportPrint() {
         </Button>
       </div>
 
+      {type === "individual" && record?.report_revision_required && (
+        <div className="no-print mx-auto mb-4 max-w-[210mm] border border-amber-400 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <strong>Report correction / reissue required.</strong>
+          A previously generated individual report may have been distributed.
+          Review any earlier copy, then issue the corrected report below;
+          retain this warning until report reconciliation is formally recorded.
+        </div>
+      )}
       {type === "individual" ? (
         record ? (
           <IndividualDocument
@@ -585,6 +593,18 @@ function IndividualDocument({ record, datasets, reportRemarks, printedTestRemark
             className="report-page mx-auto bg-white p-[10mm] text-[10.25pt] text-black shadow-lg"
           >
             <Header title={title} />
+            {record.report_revision_required && (
+              <div className="mt-3 border border-black px-3 py-2 text-[10pt] font-semibold">
+                CORRECTED REPORT — SUPERSEDES PRIOR VERSION
+                <div className="mt-1 text-[9pt] font-normal">
+                  The assigned-test list has been corrected by an administrator.
+                  Any previously distributed report should be treated as superseded.
+                  Correction recorded: {record.report_revision_marked_at
+                    ? new Date(record.report_revision_marked_at).toLocaleDateString("en-IN")
+                    : "date recorded in audit history"}.
+                </div>
+              </div>
+            )}
 
             <section className="mt-4 grid grid-cols-3 gap-x-5 gap-y-2 text-[11.75pt]">
               <Info label="Name" value={record.name} />
