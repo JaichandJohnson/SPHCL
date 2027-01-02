@@ -261,6 +261,8 @@ export default function DataEntry() {
   const [testRemovalHistory, setTestRemovalHistory] = useState([]);
   const [removingSample, setRemovingSample] = useState(false);
   const [testRemovalTarget, setTestRemovalTarget] = useState(null);
+  const [testRemovalEligibility, setTestRemovalEligibility] = useState(null);
+  const [testRemovalChecking, setTestRemovalChecking] = useState(false);
   const [testRemovalReason, setTestRemovalReason] = useState("");
   const [testRemovalLabConfirmation, setTestRemovalLabConfirmation] = useState("");
   const [testRemovalNameConfirmation, setTestRemovalNameConfirmation] = useState("");
@@ -1000,7 +1002,7 @@ export default function DataEntry() {
     }
   };
 
-  const requestAdminTestRemoval = (sample, test) => {
+  const requestAdminTestRemoval = async (sample, test) => {
     if (!id || !masterUnlocked || isDirty) {
       toast.error("Unlock Master Data and save or discard other edits first.");
       return;
@@ -1016,11 +1018,29 @@ export default function DataEntry() {
     setTestRemovalReason("");
     setTestRemovalLabConfirmation("");
     setTestRemovalNameConfirmation("");
+    setTestRemovalEligibility(null);
+    setTestRemovalChecking(true);
+    try {
+      const response = await api.get(
+        "/records/" + encodeURIComponent(id) + "/samples/" +
+        encodeURIComponent(sample.id) + "/tests/" +
+        encodeURIComponent(test.id) + "/admin-remove-check"
+      );
+      setTestRemovalEligibility(response.data);
+    } catch (error) {
+      setTestRemovalEligibility({
+        eligible: false,
+        reasons: [error?.response?.data?.detail || "Unable to verify the stored test. Reload the record."]
+      });
+      if (error?.response?.status === 403) setMasterUnlocked(false);
+    } finally {
+      setTestRemovalChecking(false);
+    }
   };
 
   const confirmAdminTestRemoval = async () => {
     const target = testRemovalTarget;
-    if (!id || !target || removingTest) return;
+    if (!id || !target || removingTest || !testRemovalEligibility?.eligible) return;
     if (isDirty) {
       toast.error("Save or discard other changes before removing a test.");
       return;
@@ -1994,6 +2014,27 @@ export default function DataEntry() {
             panel/report dependencies may be removed. A removal snapshot and
             reason will be retained in the record audit history.
           </p>
+          {testRemovalChecking && <p className="text-sm">Checking saved test details…</p>}
+          {testRemovalEligibility && (
+            <div className={testRemovalEligibility.eligible
+              ? "rounded border border-green-200 bg-green-50 p-3 text-sm text-green-800"
+              : "rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800"}>
+              {testRemovalEligibility.eligible
+                ? "Removal eligible. The saved test has no result date, remarks, or blocking dependencies."
+                : (
+                  <>
+                    <strong>Removal blocked:</strong>
+                    <ul className="ml-5 list-disc">
+                      {(testRemovalEligibility.reasons || []).map((reason, index) => (
+                        <li key={index}>{reason}</li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+              <p className="mt-2 text-xs">Stored status: {testRemovalEligibility.stored_result_status || "Not verified"}.
+                This check reads the saved database record; it does not remove the test.</p>
+            </div>
+          )}
           <div>
             <Label>Reason for removal (at least 10 characters)</Label>
             <Textarea value={testRemovalReason} rows={3} maxLength={1000}
@@ -2019,7 +2060,7 @@ export default function DataEntry() {
             <Button variant="outline" type="button"
               onClick={() => setTestRemovalTarget(null)} disabled={removingTest}>Cancel</Button>
             <Button variant="destructive" type="button" onClick={confirmAdminTestRemoval}
-              disabled={removingTest || testRemovalReason.trim().length < 10 ||
+              disabled={removingTest || testRemovalChecking || !testRemovalEligibility?.eligible || testRemovalReason.trim().length < 10 ||
                 testRemovalLabConfirmation.trim() !== testRemovalTarget?.labNumber ||
                 testRemovalNameConfirmation.trim() !== testRemovalTarget?.name}>
               {removingTest ? "Removing…" : "Remove assigned test"}
