@@ -258,7 +258,13 @@ export default function DataEntry() {
   const [sampleRemovalReason, setSampleRemovalReason] = useState("");
   const [sampleRemovalConfirmation, setSampleRemovalConfirmation] = useState("");
   const [sampleRemovalHistory, setSampleRemovalHistory] = useState([]);
+  const [testRemovalHistory, setTestRemovalHistory] = useState([]);
   const [removingSample, setRemovingSample] = useState(false);
+  const [testRemovalTarget, setTestRemovalTarget] = useState(null);
+  const [testRemovalReason, setTestRemovalReason] = useState("");
+  const [testRemovalLabConfirmation, setTestRemovalLabConfirmation] = useState("");
+  const [testRemovalNameConfirmation, setTestRemovalNameConfirmation] = useState("");
+  const [removingTest, setRemovingTest] = useState(false);
   const [nextLabNumber, setNextLabNumber] = useState(null);
 
   const [sampleDialogOpen, setSampleDialogOpen] = useState(false);
@@ -344,7 +350,9 @@ export default function DataEntry() {
     setPatientMatches([]);
     setNextLabNumber(null);
     setSampleRemovalHistory([]);
+    setTestRemovalHistory([]);
     setSampleRemovalTarget(null);
+    setTestRemovalTarget(null);
 
     const load = async () => {
       try {
@@ -389,6 +397,7 @@ export default function DataEntry() {
           setForm(loadedForm);
           setExistingBackdateAudit(record.admin_backdate_registration || null);
           setSampleRemovalHistory(Array.isArray(record.sample_removal_history) ? record.sample_removal_history : []);
+          setTestRemovalHistory(Array.isArray(record.test_removal_history) ? record.test_removal_history : []);
         }
         if (!cancelled) setFormReady(true);
       } catch (error) {
@@ -988,6 +997,62 @@ export default function DataEntry() {
       );
     } finally {
       setRemovingSample(false);
+    }
+  };
+
+  const requestAdminTestRemoval = (sample, test) => {
+    if (!id || !masterUnlocked || isDirty) {
+      toast.error("Unlock Master Data and save or discard other edits first.");
+      return;
+    }
+    if (!sample.lab_number || !sample.id || !test.id) {
+      toast.error("Select an existing registered test.");
+      return;
+    }
+    setTestRemovalTarget({
+      sampleId: sample.id, testId: test.id,
+      labNumber: sample.lab_number, name: test.test,
+    });
+    setTestRemovalReason("");
+    setTestRemovalLabConfirmation("");
+    setTestRemovalNameConfirmation("");
+  };
+
+  const confirmAdminTestRemoval = async () => {
+    const target = testRemovalTarget;
+    if (!id || !target || removingTest) return;
+    if (isDirty) {
+      toast.error("Save or discard other changes before removing a test.");
+      return;
+    }
+    if (testRemovalReason.trim().length < 10 ||
+        testRemovalLabConfirmation.trim() !== target.labNumber ||
+        testRemovalNameConfirmation.trim() !== target.name) {
+      toast.error("Enter a reason, exact lab number and exact test name.");
+      return;
+    }
+    setRemovingTest(true);
+    try {
+      await api.post(
+        "/records/" + encodeURIComponent(id) + "/samples/" +
+          encodeURIComponent(target.sampleId) + "/tests/" +
+          encodeURIComponent(target.testId) + "/admin-remove",
+        {
+          reason: testRemovalReason.trim(),
+          confirm_lab_number: testRemovalLabConfirmation.trim(),
+          confirm_test_name: testRemovalNameConfirmation.trim(),
+          expected_updated_at: form.expected_updated_at,
+        }
+      );
+      toast.success("Test removed with audit history; all other tests retained.");
+      setTestRemovalTarget(null);
+      window.location.reload();
+    } catch (error) {
+      if (error?.response?.status === 403) setMasterUnlocked(false);
+      toast.error(error?.response?.data?.detail ||
+        "Test could not be removed. Reload the record and check whether results remain.");
+    } finally {
+      setRemovingTest(false);
     }
   };
 
@@ -1613,10 +1678,20 @@ export default function DataEntry() {
                                 .join(", ")}
                             </div>
                           )}
-                          <div className="max-w-md truncate text-xs text-slate-500">
-                            {sample.tests
-                              .map((test) => test.test)
-                              .join(", ")}
+                          <div className="max-w-md text-xs text-slate-500">
+                            {sample.tests.map((test) => (
+                              <div key={test.id} className="flex items-center gap-2 py-0.5">
+                                <span>{test.test}</span>
+                                {id && masterUnlocked && sample.lab_number && (
+                                  <Button type="button" variant="ghost" size="sm"
+                                    className="h-6 px-1 text-xs text-red-700"
+                                    disabled={isDirty || removingTest}
+                                    onClick={() => requestAdminTestRemoval(sample, test)}>
+                                    Remove test
+                                  </Button>
+                                )}
+                              </div>
+                            ))}
                           </div>
                         </td>
                         <td className="px-3 py-2 text-right">
@@ -1644,6 +1719,21 @@ export default function DataEntry() {
                 </table>
               </div>
             </div>
+            {id && masterUnlocked && testRemovalHistory.length > 0 && (
+              <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <div className="text-sm font-semibold text-slate-800">Administrator test removal history</div>
+                <div className="mt-2 space-y-2">
+                  {testRemovalHistory.map((entry, index) => (
+                    <div key={entry.id || index} className="rounded border bg-white p-2 text-xs">
+                      <div className="font-semibold">{entry.test_name} — {entry.lab_number}</div>
+                      <div>Removed: {entry.removed_at ? new Date(entry.removed_at).toLocaleString() : "Unknown time"}</div>
+                      <div>By: {entry.removed_by_email || entry.removed_by_user_id || "Unknown"}</div>
+                      <div className="whitespace-pre-wrap">Reason: {entry.reason || "Not recorded"}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
             {id && masterUnlocked && sampleRemovalHistory.length > 0 && (
               <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3">
                 <div className="text-sm font-semibold text-slate-800">Administrator sample removal history</div>
@@ -1883,6 +1973,56 @@ export default function DataEntry() {
               onClick={confirmAdminSampleRemoval}
             >
               {removingSample ? "Removing…" : "Remove registered sample"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(testRemovalTarget)}
+        onOpenChange={(open) => { if (!open && !removingTest) setTestRemovalTarget(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Administrator — Remove assigned test</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm">
+            Remove <strong>{testRemovalTarget?.name}</strong> from
+            sample <strong>{testRemovalTarget?.labNumber}</strong>?
+            All other tests and the laboratory number will be retained.
+          </p>
+          <p className="text-xs text-amber-700">
+            Only pending tests without a result date or remarks and without
+            panel/report dependencies may be removed. A removal snapshot and
+            reason will be retained in the record audit history.
+          </p>
+          <div>
+            <Label>Reason for removal (at least 10 characters)</Label>
+            <Textarea value={testRemovalReason} rows={3} maxLength={1000}
+              onChange={(event) => setTestRemovalReason(event.target.value)}
+              placeholder="Explain why the test was assigned incorrectly"
+              disabled={removingTest}/>
+          </div>
+          <div>
+            <Label>Type the exact laboratory number</Label>
+            <Input value={testRemovalLabConfirmation}
+              onChange={(event) => setTestRemovalLabConfirmation(event.target.value)}
+              placeholder={testRemovalTarget?.labNumber || ""}
+              disabled={removingTest}/>
+          </div>
+          <div>
+            <Label>Type the exact test name</Label>
+            <Input value={testRemovalNameConfirmation}
+              onChange={(event) => setTestRemovalNameConfirmation(event.target.value)}
+              placeholder={testRemovalTarget?.name || ""}
+              disabled={removingTest}/>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" type="button"
+              onClick={() => setTestRemovalTarget(null)} disabled={removingTest}>Cancel</Button>
+            <Button variant="destructive" type="button" onClick={confirmAdminTestRemoval}
+              disabled={removingTest || testRemovalReason.trim().length < 10 ||
+                testRemovalLabConfirmation.trim() !== testRemovalTarget?.labNumber ||
+                testRemovalNameConfirmation.trim() !== testRemovalTarget?.name}>
+              {removingTest ? "Removing…" : "Remove assigned test"}
             </Button>
           </DialogFooter>
         </DialogContent>
