@@ -1045,16 +1045,29 @@ export default function DataEntry() {
 
   const confirmAdminTestRemoval = async () => {
     const target = testRemovalTarget;
-    if (!id || !target || removingTest || !testRemovalEligibility?.eligible ||
-        (testRemovalEligibility.requires_report_revision_ack && !testRemovalReportAcknowledged)) return;
+    if (!id || !target || removingTest) return;
+    if (testRemovalChecking || !testRemovalEligibility?.eligible) {
+      toast.error("Removal eligibility has not been confirmed. Reload and check the saved test.");
+      return;
+    }
     if (isDirty) {
       toast.error("Save or discard other changes before removing a test.");
       return;
     }
-    if (testRemovalReason.trim().length < 10 ||
-        testRemovalLabConfirmation.trim() !== target.labNumber ||
-        testRemovalNameConfirmation.trim() !== target.name) {
-      toast.error("Enter a reason, exact lab number and exact test name.");
+    if (testRemovalEligibility.requires_report_revision_ack && !testRemovalReportAcknowledged) {
+      toast.error("Confirm the report revision obligation before removing this test.");
+      return;
+    }
+    if (testRemovalReason.trim().length < 10) {
+      toast.error("Enter a removal reason with at least 10 characters.");
+      return;
+    }
+    if (testRemovalLabConfirmation.trim() !== String(target.labNumber || "").trim()) {
+      toast.error("Laboratory number does not match. Type the exact lab number shown at the top of this dialog.");
+      return;
+    }
+    if (testRemovalNameConfirmation.trim() !== String(target.name || "").trim()) {
+      toast.error("Test name does not match. Type the exact test name shown at the top of this dialog.");
       return;
     }
     setRemovingTest(true);
@@ -2073,30 +2086,49 @@ export default function DataEntry() {
               onChange={(event) => setTestRemovalReason(event.target.value)}
               placeholder="Explain why the test was assigned incorrectly"
               disabled={removingTest}/>
+            {testRemovalReason.length > 0 && testRemovalReason.trim().length < 10 && (
+              <p className="mt-1 text-xs text-red-700">
+                Enter at least 10 characters ({testRemovalReason.trim().length}/10).
+              </p>
+            )}
           </div>
           <div>
             <Label>Type the exact laboratory number</Label>
             <Input value={testRemovalLabConfirmation}
               onChange={(event) => setTestRemovalLabConfirmation(event.target.value)}
               placeholder={testRemovalTarget?.labNumber || ""}
+              autoComplete="off"
               disabled={removingTest}/>
+            {testRemovalLabConfirmation.trim() && (
+              <p className={testRemovalLabConfirmation.trim() === String(testRemovalTarget?.labNumber || "").trim()
+                ? "mt-1 text-xs text-green-700" : "mt-1 text-xs text-red-700"}>
+                {testRemovalLabConfirmation.trim() === String(testRemovalTarget?.labNumber || "").trim()
+                  ? "Laboratory number matches."
+                  : "Laboratory number does not match the saved record. Check spacing and characters."}
+              </p>
+            )}
           </div>
           <div>
             <Label>Type the exact test name</Label>
             <Input value={testRemovalNameConfirmation}
               onChange={(event) => setTestRemovalNameConfirmation(event.target.value)}
               placeholder={testRemovalTarget?.name || ""}
+              autoComplete="off"
               disabled={removingTest}/>
+            {testRemovalNameConfirmation.trim() && (
+              <p className={testRemovalNameConfirmation.trim() === String(testRemovalTarget?.name || "").trim()
+                ? "mt-1 text-xs text-green-700" : "mt-1 text-xs text-red-700"}>
+                {testRemovalNameConfirmation.trim() === String(testRemovalTarget?.name || "").trim()
+                  ? "Test name matches."
+                  : "Test name does not match the assigned test. Check spacing and characters."}
+              </p>
+            )}
           </div>
           <DialogFooter>
             <Button variant="outline" type="button"
               onClick={() => setTestRemovalTarget(null)} disabled={removingTest}>Cancel</Button>
             <Button variant="destructive" type="button" onClick={confirmAdminTestRemoval}
-              disabled={removingTest || testRemovalChecking || !testRemovalEligibility?.eligible ||
-                (testRemovalEligibility.requires_report_revision_ack && !testRemovalReportAcknowledged) ||
-                testRemovalReason.trim().length < 10 ||
-                testRemovalLabConfirmation.trim() !== testRemovalTarget?.labNumber ||
-                testRemovalNameConfirmation.trim() !== testRemovalTarget?.name}>
+              disabled={removingTest || testRemovalChecking || !testRemovalEligibility?.eligible}>
               {removingTest ? "Removing…" : "Remove assigned test"}
             </Button>
           </DialogFooter>
