@@ -25,6 +25,7 @@ from institution_names import (canonical_institution, institution_key, CANONICAL
 from institution_reconciliation import reconcile_institution_counts
 from backup_service import register_backup, perform_backup
 from sample_removal_rules import SampleRemovalError, plan_registered_sample_removal
+from test_removal_rules import TestRemovalError, plan_registered_test_removal
 from smo_report import aggregate as aggregate_smo, month_bounds as smo_month_bounds
 from smo_report_export import build_pptx as build_smo_pptx, build_xlsx as build_smo_xlsx
 from report_validations import performed_assay_in_period, tat_point_in_date_range, suspicious_tat_days
@@ -3469,6 +3470,76 @@ async def admin_remove_registered_sample(
         'remaining_samples': len(remaining),
         'audit_event_id': removal_event['id'],
         'updated_at': timestamp,
+    }
+
+
+class AdminTestRemovalPayload(BaseModel):
+    reason: str = Field(min_length=10, max_length=1000)
+    confirm_lab_number: str = Field(min_length=1, max_length=100)
+    confirm_test_name: str = Field(min_length=1, max_length=300)
+    expected_updated_at: str = Field(min_length=1)
+
+
+@api_router.post("/records/{rid}/samples/{sample_id}/tests/{test_id}/admin-remove")
+async def admin_remove_registered_test(
+    rid: str,
+    sample_id: str,
+    test_id: str,
+    payload: AdminTestRemovalPayload,
+    user=Depends(require_master_access),
+):
+    """Remove one pending, non-panel test with an auditable full snapshot.
+
+    A previous result correction may already have cleared the result. This
+    endpoint records the current state, not an unavailable historical value.
+    """
+    existing = await db.records.find_one({"id": rid}, {"_id": 0})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Patient record not found")
+    if str(existing.get("updated_at") or "") != str(payload.expected_updated_at):
+        raise HTTPException(status_code=409, detail="Record changed; reload before removing a test")
+    try:
+        removed, remaining_samples, affected_sample = plan_registered_test_removal(
+            existing, sample_id, test_id,
+            payload.confirm_lab_number, payload.confirm_test_name
+        )
+    except TestRemovalError as error:
+        raise HTTPException(status_code=error.status_code, detail=str(error)) from error
+
+    timestamp = now_iso()
+    event = {
+        "id": f"test_removal_{uuid.uuid4().hex}",
+        "removed_at": timestamp,
+        "removed_by_user_id": user["user_id"],
+        "removed_by_email": user.get("email") or "",
+        "reason": payload.reason.strip(),
+        "sample_id": sample_id,
+        "lab_number": affected_sample.get("lab_number"),
+        "test_id": test_id,
+        "test_name": removed.get("test"),
+        "test_snapshot": removed,
+    }
+    result = await db.records.update_one(
+        {"id": rid, "updated_at": existing.get("updated_at")},
+        {
+            "$set": {
+                "samples": remaining_samples,
+                "updated_at": timestamp,
+                **_legacy_from_samples(remaining_samples),
+            },
+            "$push": {"test_removal_history": event},
+        },
+    )
+    if result.matched_count != 1:
+        raise HTTPException(status_code=409, detail="Record changed; reload and retry")
+    return {
+        "ok": True,
+        "removed_test_id": test_id,
+        "removed_test_name": removed.get("test"),
+        "lab_number": affected_sample.get("lab_number"),
+        "remaining_tests": len(affected_sample.get("tests") or []),
+        "audit_event_id": event["id"],
+        "updated_at": timestamp,
     }
 
 
