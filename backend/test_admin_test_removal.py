@@ -1,0 +1,82 @@
+import unittest
+
+from test_removal_rules import TestRemovalError, plan_registered_test_removal
+
+
+def example(result1="", result2="", result_date=None, remarks="", panels=None, sources=None):
+    return {
+        "id": "record-1",
+        "samples": [{
+            "id": "sample-1", "lab_number": "MDS 1/27", "sample_type": "Serum",
+            "assigned_panels": panels or [],
+            "tests": [
+                {"id": "cmv", "test": "Cytomegalovirus PCR", "result1": result1,
+                 "result2": result2, "result_date": result_date,
+                 "remarks": remarks, "sources": sources or []},
+                {"id": "other", "test": "Other PCR", "result1": "Negative",
+                 "result_date": "2027-01-02"},
+            ],
+        }],
+    }
+
+
+class TestAdminTestRemoval(unittest.TestCase):
+    def remove(self, rec):
+        return plan_registered_test_removal(
+            rec, "sample-1", "cmv", "MDS 1/27", "Cytomegalovirus PCR"
+        )
+
+    def test_pending_removal_preserves_other_test_and_input(self):
+        rec = example(result1="Pending")
+        removed, samples, sample = self.remove(rec)
+        self.assertEqual(removed["test"], "Cytomegalovirus PCR")
+        self.assertEqual([t["id"] for t in sample["tests"]], ["other"])
+        self.assertEqual(rec["samples"][0]["tests"][0]["id"], "cmv")
+        self.assertEqual(samples[0]["lab_number"], "MDS 1/27")
+
+    def test_cleared_result_can_be_removed(self):
+        self.assertEqual(len(self.remove(example())[1][0]["tests"]), 1)
+
+    def test_protect_result_date(self):
+        with self.assertRaises(TestRemovalError):
+            self.remove(example(result_date="2027-01-02"))
+
+    def test_protect_actual_result(self):
+        with self.assertRaises(TestRemovalError):
+            self.remove(example(result1="Positive"))
+
+    def test_protect_result_remarks(self):
+        with self.assertRaises(TestRemovalError):
+            self.remove(example(remarks="Previously tested"))
+
+    def test_confirm_exact_identity(self):
+        with self.assertRaises(TestRemovalError):
+            plan_registered_test_removal(
+                example(), "sample-1", "cmv", "MDS 2/27", "Cytomegalovirus PCR"
+            )
+        with self.assertRaises(TestRemovalError):
+            plan_registered_test_removal(
+                example(), "sample-1", "cmv", "MDS 1/27", "Other test"
+            )
+
+    def test_report_issued_protection(self):
+        rec = example()
+        rec["report_reference_snapshot"] = []
+        with self.assertRaises(TestRemovalError):
+            self.remove(rec)
+
+    def test_panel_protection(self):
+        with self.assertRaises(TestRemovalError):
+            self.remove(example(sources=[{"type": "panel", "id": "p1"}]))
+        with self.assertRaises(TestRemovalError):
+            self.remove(example(panels=[{"panel_id": "p1"}]))
+
+    def test_only_test_protection(self):
+        rec = example()
+        rec["samples"][0]["tests"].pop()
+        with self.assertRaises(TestRemovalError):
+            self.remove(rec)
+
+
+if __name__ == "__main__":
+    unittest.main()
